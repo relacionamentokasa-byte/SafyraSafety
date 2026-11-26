@@ -196,6 +196,7 @@ function NewOrderPage() {
             manufacturer_id: item.product?.manufacturer_id ?? null,
             price_table_item_id: null,
             quantity: Number(item.quantity),
+            requested_unit_price: undefined,
             requested_discount_percent: Number(item.discount_percent || 0),
           })),
       );

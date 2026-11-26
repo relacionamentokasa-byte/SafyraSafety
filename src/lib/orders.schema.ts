@@ -5,6 +5,11 @@ export const orderItemSchema = z.object({
   manufacturer_id: z.string().uuid().nullable().optional(),
   price_table_item_id: z.string().uuid("Selecione uma tabela de preço").nullable(),
   quantity: z.number().finite().min(0.0001, "Quantidade inválida"),
+  requested_unit_price: z
+    .number()
+    .finite()
+    .min(0, "Valor unitário inválido")
+    .optional(),
   requested_discount_percent: z
     .number()
     .finite()

@@ -22,6 +22,7 @@ type CreateOrderPayload = {
     product_id: string;
     price_table_item_id: string | null;
     quantity: number;
+    requested_unit_price?: number;
     requested_discount_percent: number;
   }>;
 };
@@ -499,7 +500,13 @@ async function resolveLegacyItems(values: OrderFormValues): Promise<{
       throw new OrderServiceError("PRODUCT_HAS_NO_VALID_PRICE");
     }
 
-    const unitPrice = roundCurrency(basePrice * (1 - requestedDiscount / 100));
+    const requestedUnitPrice = Number(item.requested_unit_price);
+    if (Number.isFinite(requestedUnitPrice) && (requestedUnitPrice < 0 || requestedUnitPrice > basePrice)) {
+      throw new OrderServiceError("UNIT_PRICE_INVALID");
+    }
+    const unitPrice = Number.isFinite(requestedUnitPrice)
+      ? roundCurrency(requestedUnitPrice)
+      : roundCurrency(basePrice * (1 - requestedDiscount / 100));
 
     const lineGross = roundCurrency(quantity * basePrice);
     const lineSubtotal = roundCurrency(quantity * unitPrice);
@@ -574,6 +581,7 @@ export const createOrderWithRpc = async (
       product_id: item.product_id,
       price_table_item_id: item.price_table_item_id,
       quantity: item.quantity,
+      requested_unit_price: item.requested_unit_price,
       requested_discount_percent: item.requested_discount_percent,
     })),
   };
@@ -797,6 +805,7 @@ export function getOrderErrorMessage(error: unknown): string {
     PRODUCT_HAS_NO_VALID_PRICE: "Um dos produtos não possui preço válido para venda.",
     QUANTITY_INVALID: "Informe uma quantidade válida para todos os produtos.",
     DISCOUNT_INVALID: "Informe descontos entre 0% e 100%.",
+    UNIT_PRICE_INVALID: "Informe um valor unitário entre zero e o preço da tabela.",
     DISCOUNT_EXCEEDS_LIMIT:
       "O desconto solicitado excede o limite comercial permitido para um dos itens.",
     PRICE_BELOW_MINIMUM: "O preço calculado ficou abaixo do mínimo comercial permitido.",

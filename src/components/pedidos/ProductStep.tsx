@@ -68,6 +68,14 @@ interface PriceOption {
 const formatMoney = (value: number) =>
   value.toLocaleString("pt-BR", { minimumFractionDigits: 2 });
 
+function roundCurrency(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function roundDiscount(value: number): number {
+  return Math.round((value + Number.EPSILON) * 10000) / 10000;
+}
+
 function isCurrentPriceTable(option: PriceOption): boolean {
   const now = Date.now();
   const validFrom = option.price_table?.valid_from
@@ -89,6 +97,7 @@ export function ProductStep() {
   const [search, setSearch] = useState("");
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [selectedVariantsMap, setSelectedVariantsMap] = useState<Record<string, string>>({});
+  const [unitPriceInputValues, setUnitPriceInputValues] = useState<Record<string, string>>({});
   const [manufacturerFilter, setManufacturerFilter] = useState<string>("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
 
@@ -209,21 +218,136 @@ export function ProductStep() {
   );
   const suggestedPlan = paymentCatalog?.plans.find((plan) => plan.code === "30/45/60");
 
-  // Auto-selecionar a primeira tabela de preço disponível para cada item caso ainda não esteja selecionada
+  // Auto-selecionar a primeira tabela de preço disponível para cada item caso ainda não esteja selecionada.
+  // O desconto vindo de uma oportunidade é convertido para o valor unitário quando a tabela aparece.
   useEffect(() => {
     if (priceOptions.length === 0) return;
     items.forEach((item, index) => {
       if (!item.price_table_item_id && item.product_id) {
         const availableOptions = priceOptions.filter((opt) => opt.product_id === item.product_id);
-        if (availableOptions.length > 0) {
-          setValue(`items.${index}.price_table_item_id`, availableOptions[0].id, {
+        const option = availableOptions[0];
+        if (option) {
+          const existingDiscount = Number(item.requested_discount_percent);
+          const hasExistingDiscount =
+            Number.isFinite(existingDiscount) && existingDiscount > 0 && existingDiscount <= 100;
+          const unitPrice = hasExistingDiscount
+            ? roundCurrency(Number(option.unit_price) * (1 - existingDiscount / 100))
+            : undefined;
+
+          setValue(`items.${index}.price_table_item_id`, option.id, {
             shouldDirty: true,
             shouldValidate: true,
           });
+          setValue(`items.${index}.requested_unit_price`, unitPrice, {
+            shouldDirty: true,
+            shouldValidate: true,
+          });
+          setValue(
+            `items.${index}.requested_discount_percent`,
+            roundDiscount(hasExistingDiscount ? existingDiscount : 0),
+            { shouldDirty: true, shouldValidate: true },
+          );
         }
       }
     });
   }, [priceOptions, items, setValue]);
+
+  const handleUnitPriceChange = (
+    index: number,
+    selectedPrice: number,
+    rawValue: string,
+    fieldId: string,
+  ) => {
+    setUnitPriceInputValues((previous) => ({ ...previous, [fieldId]: rawValue }));
+
+    if (rawValue.trim() === "") {
+      setValue(`items.${index}.requested_unit_price`, undefined, {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+      setValue(`items.${index}.requested_discount_percent`, 0, {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+      return;
+    }
+
+    const parsedValue = Number(rawValue.replace(",", "."));
+    if (!Number.isFinite(parsedValue) || selectedPrice <= 0) {
+      setValue(`items.${index}.requested_unit_price`, Number.NaN, {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+      setValue(`items.${index}.requested_discount_percent`, 0, {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+      return;
+    }
+
+    const unitPrice = roundCurrency(Math.min(Math.max(parsedValue, 0), selectedPrice));
+    const discount = roundDiscount(((selectedPrice - unitPrice) / selectedPrice) * 100);
+
+    setValue(`items.${index}.requested_unit_price`, unitPrice, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+    setValue(`items.${index}.requested_discount_percent`, discount, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+  };
+
+  const handleUnitPriceBlur = (index: number, selectedPrice: number, fieldId: string) => {
+    const rawValue = unitPriceInputValues[fieldId];
+    if (rawValue === undefined || rawValue.trim() === "") return;
+
+    const parsedValue = Number(rawValue.replace(",", "."));
+
+    if (!Number.isFinite(parsedValue) || selectedPrice <= 0) {
+      const currentValue = Number(items[index]?.requested_unit_price);
+      setUnitPriceInputValues((previous) => ({
+        ...previous,
+        [fieldId]: Number.isFinite(currentValue) ? String(currentValue) : "",
+      }));
+      return;
+    }
+
+    const unitPrice = roundCurrency(Math.min(Math.max(parsedValue, 0), selectedPrice));
+    const discount = roundDiscount(((selectedPrice - unitPrice) / selectedPrice) * 100);
+    setUnitPriceInputValues((previous) => ({ ...previous, [fieldId]: String(unitPrice) }));
+    setValue(`items.${index}.requested_unit_price`, unitPrice, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+    setValue(`items.${index}.requested_discount_percent`, discount, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+  };
+
+  const handlePriceTableChange = (index: number, value: string) => {
+    const fieldId = fields[index]?.id;
+    if (fieldId) {
+      setUnitPriceInputValues((previous) => {
+        const next = { ...previous };
+        delete next[fieldId];
+        return next;
+      });
+    }
+    setValue(`items.${index}.price_table_item_id`, value, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+    setValue(`items.${index}.requested_unit_price`, undefined, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+    setValue(`items.${index}.requested_discount_percent`, 0, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+  };
 
   const getPriceOption = (priceTableItemId: string | null | undefined) =>
     priceOptions.find((option) => option.id === priceTableItemId);
@@ -234,12 +358,13 @@ export function ProductStep() {
   }, 0);
   const previewDiscount = items.reduce((total, item) => {
     const option = getPriceOption(item.price_table_item_id);
-    return (
-      total +
-      Number(item.quantity || 0) *
-        Number(option?.unit_price || 0) *
-        (Number(item.requested_discount_percent || 0) / 100)
-    );
+    const listUnitPrice = Number(option?.unit_price || 0);
+    const requestedUnitPrice = Number(item.requested_unit_price);
+    const unitPrice = Number.isFinite(requestedUnitPrice)
+      ? requestedUnitPrice
+      : listUnitPrice * (1 - Number(item.requested_discount_percent || 0) / 100);
+
+    return total + Number(item.quantity || 0) * Math.max(listUnitPrice - unitPrice, 0);
   }, 0);
   const previewTotal = Math.max(previewSubtotal - previewDiscount, 0);
 
@@ -254,6 +379,7 @@ export function ProductStep() {
       manufacturer_id: product.manufacturer_id,
       price_table_item_id: defaultOption ? defaultOption.id : null,
       quantity: 1,
+      requested_unit_price: undefined,
       requested_discount_percent: 0,
     });
     setIsDialogOpen(false);
@@ -452,7 +578,7 @@ export function ProductStep() {
                   <th className="text-left p-3 font-medium">Produto</th>
                   <th className="text-center p-3 font-medium w-24">Qtd</th>
                   <th className="text-left p-3 font-medium min-w-64">Tabela e preço</th>
-                  <th className="text-right p-3 font-medium w-28">Desconto %</th>
+                  <th className="text-right p-3 font-medium w-36">Valor unitário</th>
                   <th className="text-right p-3 font-medium w-32">Prévia</th>
                   <th className="w-10" />
                 </tr>
@@ -465,10 +591,10 @@ export function ProductStep() {
                   const selectedPrice = Number(selectedOption?.unit_price || 0);
                   const minPrice = Number(selectedOption?.min_price || 0);
                   const requestedDiscount = Number(item?.requested_discount_percent || 0);
-                  const previewUnitPrice = Math.max(
-                    selectedPrice * (1 - requestedDiscount / 100),
-                    0,
-                  );
+                  const requestedUnitPrice = Number(item?.requested_unit_price);
+                  const previewUnitPrice = Number.isFinite(requestedUnitPrice)
+                    ? Math.min(Math.max(requestedUnitPrice, 0), selectedPrice)
+                    : Math.max(selectedPrice * (1 - requestedDiscount / 100), 0);
                   const isBelowMin = minPrice > 0 && previewUnitPrice < minPrice;
                   const priceOptionsForProduct = priceOptions.filter(
                     (option) => option.product_id === item?.product_id,
@@ -502,12 +628,7 @@ export function ProductStep() {
                       <td className="p-3">
                         <Select
                           value={item?.price_table_item_id || undefined}
-                          onValueChange={(value) =>
-                            setValue(`items.${index}.price_table_item_id`, value, {
-                              shouldDirty: true,
-                              shouldValidate: true,
-                            })
-                          }
+                          onValueChange={(value) => handlePriceTableChange(index, value)}
                         >
                           <SelectTrigger
                             className="h-9"
@@ -539,15 +660,27 @@ export function ProductStep() {
                       </td>
                       <td className="p-3 text-right">
                         <Input
-                          type="number"
-                          min="0"
-                          max="100"
-                          step="0.01"
+                          type="text"
+                          inputMode="decimal"
                           className="h-8 text-right"
-                          {...register(`items.${index}.requested_discount_percent`, {
-                            valueAsNumber: true,
-                          })}
+                          value={
+                            unitPriceInputValues[field.id] ??
+                            (Number.isFinite(requestedUnitPrice)
+                              ? String(requestedUnitPrice)
+                              : selectedOption
+                                ? String(selectedPrice)
+                                : "")
+                          }
+                          onChange={(event) =>
+                            handleUnitPriceChange(index, selectedPrice, event.target.value, field.id)
+                          }
+                          onBlur={() => handleUnitPriceBlur(index, selectedPrice, field.id)}
+                          disabled={!selectedOption}
+                          aria-label={`Valor unitário para ${product?.name || "produto"}`}
                         />
+                        <p className="text-[10px] text-muted-foreground mt-1">
+                          Desconto calculado: {formatMoney(requestedDiscount)}%
+                        </p>
                       </td>
                       <td className="p-3 text-right font-medium">
                         R$ {formatMoney(previewUnitPrice * Number(item?.quantity || 0))}
