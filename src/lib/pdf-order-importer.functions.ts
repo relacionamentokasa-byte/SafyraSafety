@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 export interface ParsedPDFOrder {
   budgetNumber: string;
@@ -74,9 +75,11 @@ export interface MatchedPDFOrderData {
  * blindar o fluxo contra bloqueios de RLS no cliente/pedido/itens/comissões.
  */
 export const saveImportedOrderServer = createServerFn({ method: "POST" })
-  .validator((data: { matchedData: MatchedPDFOrderData; userId?: string | null }) => data)
-  .handler(async ({ data }): Promise<{ orderId: string; orderNumber: string }> => {
-    const { matchedData, userId } = data;
+  .middleware([requireSupabaseAuth])
+  .validator((data: { matchedData: MatchedPDFOrderData }) => data)
+  .handler(async ({ data, context }): Promise<{ orderId: string; orderNumber: string }> => {
+    const { matchedData } = data;
+    const userId = context.userId;
     const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
 
     // 1. Tentar executar a gravação atômica via RPC (SECURITY DEFINER)
@@ -119,15 +122,15 @@ export const saveImportedOrderServer = createServerFn({ method: "POST" })
       }
 
       if (!clientId) {
-        // Buscar o representante correto do usuário para satisfazer RLS em qualquer cenário
-        let targetRepId = matchedData.matchedRepresentative?.id || '126a6950-ddf5-452b-8b5e-feecc4ad8bfa';
-        if (userId) {
-          const { data: userRep } = await supabaseAdmin
-            .from('representatives')
-            .select('id')
-            .eq('user_id', userId)
-            .maybeSingle();
-          if (userRep?.id) targetRepId = userRep.id;
+        // Associar o cliente ao representante autenticado, sem usar um usuário padrão
+        const { data: userRep } = await supabaseAdmin
+          .from('representatives')
+          .select('id')
+          .eq('user_id', userId)
+          .maybeSingle();
+        const targetRepId = userRep?.id || matchedData.matchedRepresentative?.id;
+        if (!targetRepId) {
+          throw new Error('Não foi possível identificar o representante deste usuário. Associe um representante à sua conta antes de importar o pedido.');
         }
 
         const clientPayload = {
@@ -270,14 +273,14 @@ export const saveImportedOrderServer = createServerFn({ method: "POST" })
     const orderNumber = matchedData.parsed.budgetNumber || String(Math.floor(100000 + Math.random() * 900000));
     const totalAmount = matchedData.parsed.totals.totalAmount || validItems.reduce((s, i) => s + i.totalPrice, 0);
 
-    let finalRepId = matchedData.matchedRepresentative?.id || '126a6950-ddf5-452b-8b5e-feecc4ad8bfa';
-    if (userId) {
-      const { data: userRepForOrder } = await supabaseAdmin
-        .from('representatives')
-        .select('id')
-        .eq('user_id', userId)
-        .maybeSingle();
-      if (userRepForOrder?.id) finalRepId = userRepForOrder.id;
+    const { data: userRepForOrder } = await supabaseAdmin
+      .from('representatives')
+      .select('id')
+      .eq('user_id', userId)
+      .maybeSingle();
+    const finalRepId = userRepForOrder?.id || matchedData.matchedRepresentative?.id;
+    if (!finalRepId) {
+      throw new Error('Não foi possível identificar o representante deste usuário. Associe um representante à sua conta antes de importar o pedido.');
     }
 
     // Verificar se já existe pedido com este número de orçamento
@@ -1023,8 +1026,9 @@ export function extractOrderFromText(text: string): ParsedPDFOrder {
  * Server Function: Processa o PDF em Base64 ou Texto e cruza com Clientes, Produtos e Representantes
  */
 export const processOrderPDFServer = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
   .validator((data: { base64Pdf?: string; rawText?: string }) => data)
-  .handler(async ({ data }): Promise<MatchedPDFOrderData> => {
+  .handler(async ({ data, context }): Promise<MatchedPDFOrderData> => {
     let extractedText = (data.rawText || '').trim();
 
     if (!extractedText && data.base64Pdf) {
@@ -1084,10 +1088,32 @@ export const processOrderPDFServer = createServerFn({ method: "POST" })
       }
     }
 
-    // 2. Cruzar Representante Padrão (Mary Albuquerque / Antonia)
+    // 2. Identificar o representante autenticado ou o vendedor descrito no PDF
+    const { data: userRepresentative } = await supabaseAdmin
+      .from('representatives')
+      .select('id, name')
+      .eq('user_id', context.userId)
+      .maybeSingle();
     const { data: reps } = await supabaseAdmin.from('representatives').select('id, name');
-    const defaultRep = reps?.find(r => r.name.toLowerCase().includes('mary') || r.name.toLowerCase().includes('antonia')) || reps?.[0];
-    const matchedRepresentative = defaultRep ? { id: defaultRep.id, name: defaultRep.name } : null;
+    const sellerName = parsed.seller.trim().toLowerCase();
+    const sellerRepresentative = sellerName
+      ? reps?.find((representative) => {
+          const representativeName = representative.name.trim().toLowerCase();
+          return representativeName === sellerName ||
+            representativeName.includes(sellerName) ||
+            sellerName.includes(representativeName);
+        })
+      : null;
+    const matchedRepresentative = userRepresentative
+      ? { id: userRepresentative.id, name: userRepresentative.name }
+      : sellerRepresentative
+        ? { id: sellerRepresentative.id, name: sellerRepresentative.name }
+        : null;
+
+    if (!matchedRepresentative) {
+      throw new Error('Não foi possível identificar o representante deste usuário ou vendedor no PDF.');
+    }
+
 
     // Detectar fabricante pelo texto do pedido (Medix, Libus, Nutriex)
     const upperText = extractedText.toUpperCase();

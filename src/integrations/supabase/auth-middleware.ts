@@ -74,15 +74,7 @@ export const requireSupabaseAuth = createMiddleware({ type: 'function' }).server
     }
 
     if (!authHeader) {
-      // Fallback seguro com service role quando executando em contexto de servidor
-      const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
-      return next({
-        context: {
-          supabase: supabaseAdmin as any,
-          userId: '126a6950-ddf5-452b-8b5e-feecc4ad8bfa',
-          claims: { sub: '126a6950-ddf5-452b-8b5e-feecc4ad8bfa' } as any,
-        },
-      });
+      throw new Error('Unauthorized: No authorization header provided');
     }
 
     if (!authHeader.startsWith('Bearer ')) {

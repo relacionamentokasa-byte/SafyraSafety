@@ -58,10 +58,9 @@ BEGIN
   END IF;
 
   IF v_rep_id IS NULL THEN
-    SELECT id INTO v_rep_id
-    FROM public.representatives
-    ORDER BY created_at ASC
-    LIMIT 1;
+    RAISE EXCEPTION USING
+      ERRCODE = '42501',
+      MESSAGE = 'REPRESENTATIVE_NOT_FOUND';
   END IF;
 
   -- 2. Resolver ou Cadastrar Cliente

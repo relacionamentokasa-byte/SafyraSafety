@@ -475,7 +475,7 @@ export function ProductStep() {
                   );
 
                   return (
-                    <tr key={field.id} className={isBelowMin ? "bg-destructive/5" : ""}>
+                    <tr key={field.id} className={isBelowMin ? "bg-muted/30" : ""}>
                       <td className="p-3">
                         <p className="font-medium">{formatDisplayName(product?.name || "Produto selecionado")}</p>
                         <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -484,9 +484,9 @@ export function ProductStep() {
                           <span className="uppercase">• {product?.unit || "UN"}</span>
                         </div>
                         {isBelowMin && (
-                          <span className="text-[11px] text-destructive flex items-center gap-1 mt-1">
+                          <span className="text-[11px] text-muted-foreground flex items-center gap-1 mt-1">
                             <Info className="h-3 w-3" />
-                            A prévia está abaixo do mínimo cadastrado; o banco poderá rejeitar o desconto.
+                            Abaixo da referência comercial; a cotação pode ser salva para atualização de preço ou cliente novo.
                           </span>
                         )}
                       </td>
@@ -529,9 +529,12 @@ export function ProductStep() {
                         ) : priceOptionsForProduct.length === 0 ? (
                           <p className="text-[10px] text-destructive mt-1">Nenhuma tabela ativa para este produto.</p>
                         ) : selectedOption ? (
-                          <p className="text-[10px] text-muted-foreground mt-1">
-                            Preço unitário: R$ {formatMoney(selectedPrice)}
-                          </p>
+                          <div className="text-[10px] text-muted-foreground mt-1 space-y-0.5">
+                            <p>Preço unitário: R$ {formatMoney(selectedPrice)}</p>
+                            <p>
+                              Referência: mínimo R$ {formatMoney(minPrice)} · limite de desconto {formatMoney(Number(selectedOption.max_discount_percent || 0))}%
+                            </p>
+                          </div>
                         ) : null}
                       </td>
                       <td className="p-3 text-right">
@@ -573,7 +576,7 @@ export function ProductStep() {
       <Card className="bg-muted/30 border-dashed">
         <CardContent className="p-4 space-y-3">
           <div className="flex items-center justify-between text-sm">
-            <span className="text-muted-foreground">Prévia sem regras comerciais</span>
+            <span className="text-muted-foreground">Prévia da cotação</span>
             <span>R$ {formatMoney(previewSubtotal)}</span>
           </div>
           <div className="flex items-center justify-between text-sm text-muted-foreground">
@@ -586,8 +589,8 @@ export function ProductStep() {
           </div>
           <p className="text-xs text-muted-foreground flex items-start gap-2">
             <Info className="h-4 w-4 shrink-0 mt-0.5" />
-            Estes valores são apenas uma referência visual. O pedido será recalculado no banco,
-            que validará a tabela escolhida e aplicará as regras por faixa e os limites de desconto.
+            O mínimo e o limite de desconto são referências comerciais para auditoria. O valor informado
+            fica preservado na cotação, inclusive para atualização de preços ou clientes novos.
           </p>
         </CardContent>
       </Card>

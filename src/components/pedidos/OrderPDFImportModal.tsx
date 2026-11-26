@@ -26,7 +26,6 @@ import { toast } from 'sonner';
 import { useNavigate } from '@tanstack/react-router';
 import { processOrderPDFServer, saveImportedOrderServer, type MatchedPDFOrderData } from '@/lib/pdf-order-importer.functions';
 import { extractTextFromPDFFile } from '@/lib/pdf-client-extractor';
-import { supabase } from '@/integrations/supabase/client';
 import { useQueryClient } from '@tanstack/react-query';
 
 interface OrderPDFImportModalProps {
@@ -114,34 +113,14 @@ export function OrderPDFImportModal({ open, onOpenChange }: OrderPDFImportModalP
     setIsSaving(true);
 
     try {
-      // 1. Tentar execução direta via RPC do cliente Supabase (SECURITY DEFINER no PostgreSQL)
-      // Esta chamada contorna totalmente restrições de RLS tanto no client quanto no server
-      const { data: { user } } = await supabase.auth.getUser();
-      const { data: rpcResult, error: rpcError } = await supabase.rpc('import_pdf_order_atomic', {
-        p_order_data: matchedData,
-        p_user_id: user?.id || null
+      // A gravação ocorre exclusivamente no servidor para evitar falhas de autorização
+      // quando o navegador não consegue enviar o JWT no header da chamada RPC.
+      const serverResult = await saveImportedOrderServer({
+        data: { matchedData }
       });
 
-      let finalOrderId: string;
-      let finalOrderNumber: string;
-
-      if (!rpcError && rpcResult && (rpcResult as any).orderId) {
-        finalOrderId = (rpcResult as any).orderId;
-        finalOrderNumber = (rpcResult as any).orderNumber || matchedData.parsed.budgetNumber || 'PED-IMPORT';
-      } else {
-        if (rpcError) {
-          console.warn('[PDF Import Modal] RPC retornou erro ou não encontrada, acionando gravação via Server Function:', rpcError.message);
-        }
-        // Fallback para Server Function
-        const serverResult = await saveImportedOrderServer({
-          data: {
-            matchedData,
-            userId: user?.id || null,
-          }
-        });
-        finalOrderId = serverResult.orderId;
-        finalOrderNumber = serverResult.orderNumber;
-      }
+      const finalOrderId = serverResult.orderId;
+      const finalOrderNumber = serverResult.orderNumber;
 
       // Invalidar queries do TanStack Router
       await Promise.all([

@@ -500,10 +500,6 @@ async function resolveLegacyItems(values: OrderFormValues): Promise<{
     }
 
     const unitPrice = roundCurrency(basePrice * (1 - requestedDiscount / 100));
-    const minimumPrice = Number(product.min_price);
-    if (Number.isFinite(minimumPrice) && minimumPrice > 0 && unitPrice < minimumPrice) {
-      throw new OrderServiceError("PRICE_BELOW_MINIMUM");
-    }
 
     const lineGross = roundCurrency(quantity * basePrice);
     const lineSubtotal = roundCurrency(quantity * unitPrice);
