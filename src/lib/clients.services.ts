@@ -12,79 +12,34 @@ export interface ClientFilters {
   city?: string;
   region?: string;
   isTrash?: boolean;
+  includeTrash?: boolean;
   page?: number;
   pageSize?: number;
 }
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-export function isUuid(value: string): boolean {
-  return UUID_PATTERN.test(value);
-}
-
-/**
- * Busca clientes persistidos no banco Supabase atual
- */
-export async function getClients(
+export function filterClients(
+  clients: any[],
   filters: ClientFilters = {},
-): Promise<{ data: any[]; count: number }> {
-  const { search = "", status = "all", state, city, region, isTrash = false, page = 0, pageSize = 10 } = filters;
+): { data: any[]; count: number } {
+  const {
+    search = "",
+    status = "all",
+    state,
+    city,
+    region,
+    isTrash = false,
+    includeTrash = false,
+    page = 0,
+    pageSize = 10,
+  } = filters;
   const term = search.toLowerCase().trim();
 
-  let dbClients: any[] = [];
-  let dbOrders: any[] = [];
-
-  // Tenta buscar via Server Function (Bypassa RLS com segurança e garante carga rápida)
-  try {
-    const serverRes = await fetchClientsServer({ data: {} });
-    if (serverRes && serverRes.clients && serverRes.clients.length > 0) {
-      dbClients = serverRes.clients;
-      dbOrders = serverRes.orders || [];
-    }
-  } catch (errServer) {
-    console.warn("fetchClientsServer fallback:", errServer);
-  }
-
-  // Fallback caso a server function não esteja disponível
-  if (dbClients.length === 0) {
-    try {
-      const { data, error } = await supabase
-        .from("clients")
-        .select("*, representatives(id, name, photo_url)");
-      if (!error && data && data.length > 0) dbClients = data;
-    } catch (err) {
-      console.warn("Supabase clients fetch error:", err);
-    }
-
-    try {
-      const { data: orders, error } = await supabase
-        .from("orders")
-        .select("id, client_id, total_amount, created_at, status")
-        .not("client_id", "is", null);
-
-      if (!error && orders) {
-        dbOrders = orders;
-      }
-    } catch (err) {
-      console.warn("Supabase orders fetch error:", err);
-    }
-  }
-
-  const enrichedClients = enrichClientsWithOrderMetrics(dbClients, dbOrders);
-
-  dbClients = enrichedClients.map((client) => ({
-    ...client,
-    last_order_at: client.lastOrderDate || null,
-  }));
-
-  // Separar clientes na lixeira vs ativos
-  let filtered = dbClients.filter((c) => {
+  let filtered = clients.filter((c) => {
     const hasValidCnpj = Boolean(c.cnpj && c.cnpj.replace(/\D/g, "").length === 14);
     const inTrash = Boolean((c.notes || "").includes("[TRASH:"));
-    return hasValidCnpj && (isTrash ? inTrash : !inTrash);
+    return hasValidCnpj && (includeTrash || (isTrash ? inTrash : !inTrash));
   });
 
-  // Ordenação alfabética por Nome / Razão Social
   filtered.sort((a, b) => {
     const nameA = String(a.trade_name || a.name || a.legal_name || "").toLowerCase();
     const nameB = String(b.trade_name || b.name || b.legal_name || "").toLowerCase();
@@ -117,13 +72,13 @@ export async function getClients(
 
   if (state && state !== "all") {
     filtered = filtered.filter(
-      (c) => String(c.state || "").toUpperCase().trim() === state.toUpperCase().trim()
+      (c) => String(c.state || "").toUpperCase().trim() === state.toUpperCase().trim(),
     );
   }
 
   if (city && city !== "all") {
     filtered = filtered.filter(
-      (c) => String(c.city || "").toLowerCase().trim() === city.toLowerCase().trim()
+      (c) => String(c.city || "").toLowerCase().trim() === city.toLowerCase().trim(),
     );
   }
 
@@ -138,7 +93,7 @@ export async function getClients(
         const clientState = String(c.state || "").toUpperCase().trim();
 
         const cityMatch = regCities.some(
-          (rc) => clientCity.includes(rc) || rc.includes(clientCity)
+          (rc) => clientCity.includes(rc) || rc.includes(clientCity),
         );
         const stateMatch = regStates.includes(clientState);
 
@@ -152,12 +107,101 @@ export async function getClients(
 
   const totalCount = filtered.length;
   const start = page * pageSize;
-  const paginated = filtered.slice(start, start + pageSize);
 
   return {
-    data: paginated,
+    data: filtered.slice(start, start + pageSize),
     count: totalCount,
   };
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function isUuid(value: string): boolean {
+  return UUID_PATTERN.test(value);
+}
+
+/**
+ * Busca clientes persistidos no banco Supabase atual.
+ */
+export async function getClients(
+  filters: ClientFilters = {},
+): Promise<{ data: any[]; count: number }> {
+  let dbClients: any[] = [];
+  let dbOrders: any[] = [];
+  let serverError: unknown;
+
+  try {
+    const serverRes = await fetchClientsServer({ data: {} });
+    dbClients = serverRes?.clients || [];
+    dbOrders = serverRes?.orders || [];
+  } catch (error) {
+    serverError = error;
+    console.warn("fetchClientsServer fallback:", error);
+  }
+
+  if (serverError || dbClients.length === 0) {
+    const clientsResult = await supabase
+      .from("clients")
+      .select("*, representatives(id, name, photo_url)");
+
+    if (clientsResult.error) {
+      throw clientsResult.error;
+    }
+
+    dbClients = clientsResult.data || [];
+
+    const ordersResult = await supabase
+      .from("orders")
+      .select("id, client_id, total_amount, created_at, status")
+      .not("client_id", "is", null);
+
+    if (ordersResult.error) {
+      throw ordersResult.error;
+    }
+
+    dbOrders = ordersResult.data || [];
+  }
+
+  const enrichedClients = enrichClientsWithOrderMetrics(dbClients, dbOrders).map((client) => ({
+    ...client,
+    last_order_at: client.lastOrderDate || null,
+  }));
+
+  return filterClients(enrichedClients, filters);
+}
+
+export function calculateClientsStats(clients: any[]) {
+  const validClients = clients.filter((client) => {
+    const hasValidCnpj = Boolean(client.cnpj && client.cnpj.replace(/\D/g, "").length === 14);
+    return hasValidCnpj;
+  });
+  const activeClients = validClients.filter(
+    (client) => !String(client.notes || "").includes("[TRASH:"),
+  );
+  const trashedClients = validClients.filter((client) =>
+    String(client.notes || "").includes("[TRASH:"),
+  );
+  const now = new Date();
+
+  return {
+    total: activeClients.length,
+    active: activeClients.filter((client) => client.status === "active").length,
+    prospect: activeClients.filter((client) => client.status === "prospect").length,
+    trashed: trashedClients.length,
+    newThisMonth: activeClients.filter((client) => {
+      if (!client.created_at) return false;
+      const createdAt = new Date(client.created_at);
+      return createdAt.getFullYear() === now.getFullYear() && createdAt.getMonth() === now.getMonth();
+    }).length,
+  };
+}
+
+/**
+ * Busca estatísticas agregadas da carteira de clientes.
+ */
+export async function getClientsStats() {
+  const { data } = await getClients({ pageSize: 1500, includeTrash: true });
+  return calculateClientsStats(data);
 }
 
 /**
@@ -175,45 +219,6 @@ export async function getClientById(id: string): Promise<any | null> {
   }
 
   return null;
-}
-
-/**
- * Busca estatísticas agregadas da carteira de clientes (apenas com CNPJ válido)
- */
-export async function getClientsStats() {
-  const { data: allClientsList } = await getClients({ pageSize: 1500 });
-
-  let dbClients: any[] = allClientsList;
-
-  const allClients = dbClients.filter((c) => {
-    const hasValidCnpj = Boolean(c.cnpj && c.cnpj.replace(/\D/g, "").length === 14);
-    const inTrash = Boolean((c.notes || "").includes("[TRASH:"));
-    return hasValidCnpj && !inTrash;
-  });
-
-  const trashedCount = dbClients.filter((c) => {
-    const hasValidCnpj = Boolean(c.cnpj && c.cnpj.replace(/\D/g, "").length === 14);
-    const inTrash = Boolean((c.notes || "").includes("[TRASH:"));
-    return hasValidCnpj && inTrash;
-  }).length;
-
-  const now = new Date();
-  const currentYear = now.getFullYear();
-  const currentMonth = now.getMonth();
-
-  const newClientsMonth = allClients.filter((c) => {
-    if (!c.created_at) return false;
-    const createdAt = new Date(c.created_at);
-    return createdAt.getFullYear() === currentYear && createdAt.getMonth() === currentMonth;
-  }).length;
-
-  return {
-    total: allClients.length,
-    active: allClients.filter((c) => c.status === "active").length,
-    prospect: allClients.filter((c) => c.status === "prospect").length,
-    trashed: trashedCount,
-    newThisMonth: newClientsMonth,
-  };
 }
 
 /**

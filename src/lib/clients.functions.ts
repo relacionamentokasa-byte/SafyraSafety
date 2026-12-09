@@ -59,13 +59,18 @@ export const fetchClientsServer = createServerFn({ method: "GET" })
 
     if (errClients) {
       console.error("Erro ao buscar clientes via server:", errClients);
-      return { clients: [], orders: [] };
+      throw new Error(`Não foi possível carregar os clientes: ${errClients.message}`);
     }
 
     const { data: orders, error: errOrders } = await supabaseAdmin
       .from('orders')
       .select('id, client_id, total_amount, created_at, status')
       .not('client_id', 'is', null);
+
+    if (errOrders) {
+      console.error("Erro ao buscar pedidos dos clientes via server:", errOrders);
+      throw new Error(`Não foi possível carregar o histórico dos clientes: ${errOrders.message}`);
+    }
 
     return {
       clients: clients || [],

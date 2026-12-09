@@ -31,7 +31,12 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useState, useDeferredValue, useMemo } from 'react';
-import { getClients, getClientsStats, getMapClients } from '@/lib/clients.services';
+import {
+  calculateClientsStats,
+  filterClients,
+  getClients,
+  getMapClients,
+} from '@/lib/clients.services';
 import { PREDEFINED_REGIONS, UF_NAMES } from '@/lib/regions.services';
 import { formatClientDisplayName, formatDisplayName } from '@/lib/format-name';
 import { RepresentativeBadge } from '@/components/representantes/RepresentativeBadge';
@@ -138,14 +143,19 @@ function ClientsPage() {
     }
   };
 
-  // Buscar todos os clientes para extrair estados e cidades disponíveis dinamicamente
-  const { data: allClientsRaw = [] } = useQuery({
-    queryKey: ['clients-filter-options'],
+  const {
+    data: allClientsRaw = [],
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: ['clients-list', 'base'],
     queryFn: async () => {
-      const res = await getClients({ pageSize: 1500 });
-      return res.data || [];
+      const result = await getClients({ pageSize: 1500, includeTrash: true });
+      return result.data;
     },
-    staleTime: 1000 * 60 * 10,
+    staleTime: 1000 * 60 * 5,
   });
 
   const availableStates = useMemo(() => {
@@ -179,9 +189,8 @@ function ClientsPage() {
     (stateFilter !== 'all' ? 1 : 0) +
     (cityFilter !== 'all' ? 1 : 0);
 
-  const { data: clientsData, isLoading, refetch } = useQuery({
-    queryKey: ['clients-list', deferredSearch, page, statusFilter, regionFilter, stateFilter, cityFilter, pageSize, isTrashView],
-    queryFn: () => getClients({
+  const clientsData = useMemo(
+    () => filterClients(allClientsRaw, {
       search: deferredSearch,
       status: statusFilter,
       region: regionFilter,
@@ -189,14 +198,99 @@ function ClientsPage() {
       city: cityFilter,
       isTrash: isTrashView,
       page,
-      pageSize
+      pageSize,
     }),
+    [allClientsRaw, deferredSearch, statusFilter, regionFilter, stateFilter, cityFilter, isTrashView, page, pageSize],
+  );
+
+  const clientsAll = useMemo(() => calculateClientsStats(allClientsRaw), [allClientsRaw]);
+  const refetchStats = refetch;
+  const clients = clientsData.data;
+  const totalCount = clientsData.count;
+  const totalPages = Math.ceil(totalCount / pageSize);
+
+  const clientsForMap = useQuery({
+    queryKey: ['clients-map-all', deferredSearch, statusFilter, regionFilter, stateFilter, cityFilter],
+    queryFn: async () => getMapClients({
+      search: deferredSearch,
+      status: statusFilter,
+      region: regionFilter,
+      state: stateFilter,
+      city: cityFilter,
+    }),
+    enabled: viewMode === 'map',
     staleTime: 1000 * 60 * 5,
   });
 
-  const { data: clientsAll, refetch: refetchStats } = useQuery({
-    queryKey: ['clients-all-simple'],
-    queryFn: () => getClientsStats(),
+  const mapClientsData = clientsForMap.data || [];
+  const isLoadingMap = clientsForMap.isLoading;
+
+  const settingsQuery = useQuery({
+    queryKey: ['company-settings'],
+    queryFn: async () => {
+      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/rest/v1/company_settings?select=google_maps_api_key&order=updated_at.desc&limit=1`, {
+        headers: {
+          'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
+          'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`
+        }
+      });
+      if (!response.ok) throw new Error('Failed to fetch settings');
+      const data = await response.json();
+      return data?.[0] || null;
+    }
+  });
+
+  const settings = settingsQuery.data;
+
+  const GOOGLE_MAPS_API_KEY = (settings as any)?.google_maps_api_key || import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "";
+
+  // Agrupar clientes por cidade para o mapa de densidade
+  const cityClusters = useMemo(() => {
+    if (!mapClientsData.length) return [];
+
+    const clusters = new Map<string, { lat: number, lng: number, count: number, city: string, state: string }>();
+
+    mapClientsData.forEach(client => {
+      if (!client.latitude || !client.longitude || !client.city) return;
+
+      const cityKey = `${client.city.toLowerCase()}-${client.state?.toLowerCase()}`;
+
+      if (clusters.has(cityKey)) {
+        const existing = clusters.get(cityKey)!;
+        existing.count += 1;
+      } else {
+        clusters.set(cityKey, {
+          lat: Number(client.latitude),
+          lng: Number(client.longitude),
+          count: 1,
+          city: client.city,
+          state: client.state || ''
+        });
+      }
+    });
+
+    return Array.from(clusters.values()).map(c => ({
+      id: `cluster-${c.city}`,
+      position: { lat: c.lat, lng: c.lng },
+      title: `${c.city}, ${c.state}`,
+      label: {
+        text: c.count.toString(),
+        color: 'white',
+        fontWeight: 'bold',
+        fontSize: '14px'
+      }
+    }));
+  }, [mapClientsData]);
+
+  const { data: statsData } = useQuery({
+    queryKey: ['clients-stats'],
+    queryFn: async () => {
+      try {
+        const { data, error } = await supabase.rpc('get_dashboard_stats');
+        if (!error && data) return data as any;
+      } catch (e) {}
+      return {};
+    }
   });
 
   const handleMoveToTrash = async () => {
@@ -261,92 +355,6 @@ function ClientsPage() {
       setIsActionLoading(false);
     }
   };
-
-  const { data: mapClientsData = [], isLoading: isLoadingMap } = useQuery({
-    queryKey: ['clients-map-all', deferredSearch, statusFilter, regionFilter, stateFilter, cityFilter],
-    queryFn: async () => {
-      const res = await getMapClients({
-        search: deferredSearch,
-        status: statusFilter,
-        region: regionFilter,
-        state: stateFilter,
-        city: cityFilter,
-      });
-      return res;
-    },
-    enabled: viewMode === 'map',
-    staleTime: 1000 * 60 * 5,
-  });
-
-  const { data: settings } = useQuery({
-    queryKey: ['company-settings'],
-    queryFn: async () => {
-      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/rest/v1/company_settings?select=google_maps_api_key&order=updated_at.desc&limit=1`, {
-        headers: {
-          'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
-          'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`
-        }
-      });
-      if (!response.ok) throw new Error('Failed to fetch settings');
-      const data = await response.json();
-      return data?.[0] || null;
-    }
-  });
-
-  const GOOGLE_MAPS_API_KEY = (settings as any)?.google_maps_api_key || import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "";
-
-  // Agrupar clientes por cidade para o mapa de densidade
-  const cityClusters = useMemo(() => {
-    if (!mapClientsData.length) return [];
-
-    const clusters = new Map<string, { lat: number, lng: number, count: number, city: string, state: string }>();
-
-    mapClientsData.forEach(client => {
-      if (!client.latitude || !client.longitude || !client.city) return;
-
-      const cityKey = `${client.city.toLowerCase()}-${client.state?.toLowerCase()}`;
-
-      if (clusters.has(cityKey)) {
-        const existing = clusters.get(cityKey)!;
-        existing.count += 1;
-      } else {
-        clusters.set(cityKey, {
-          lat: Number(client.latitude),
-          lng: Number(client.longitude),
-          count: 1,
-          city: client.city,
-          state: client.state || ''
-        });
-      }
-    });
-
-    return Array.from(clusters.values()).map(c => ({
-      id: `cluster-${c.city}`,
-      position: { lat: c.lat, lng: c.lng },
-      title: `${c.city}, ${c.state}`,
-      label: {
-        text: c.count.toString(),
-        color: 'white',
-        fontWeight: 'bold',
-        fontSize: '14px'
-      }
-    }));
-  }, [mapClientsData]);
-
-  const { data: statsData } = useQuery({
-    queryKey: ['clients-stats'],
-    queryFn: async () => {
-      try {
-        const { data, error } = await supabase.rpc('get_dashboard_stats');
-        if (!error && data) return data as any;
-      } catch (e) {}
-      return {};
-    }
-  });
-
-  const clients = clientsData?.data || [];
-  const totalCount = clientsData?.count || 0;
-  const totalPages = Math.ceil(totalCount / pageSize);
 
   const stats = [
     { label: 'Total de Clientes', value: (clientsAll?.total || 0).toString(), icon: Users, color: 'text-blue-500' },
@@ -791,6 +799,19 @@ function ClientsPage() {
                         <Loader2 className="h-6 w-6 animate-spin mx-auto text-primary" />
                       </TableCell>
                     </TableRow>
+                  ) : isError ? (
+                    <TableRow>
+                      <TableCell colSpan={8} className="h-32 text-center">
+                        <div className="flex flex-col items-center gap-3">
+                          <p className="text-sm text-destructive">
+                            {error instanceof Error ? error.message : "Não foi possível carregar os clientes."}
+                          </p>
+                          <Button variant="outline" size="sm" onClick={() => refetch()}>
+                            Tentar novamente
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
                   ) : clients.length > 0 ? (
                     clients.map((client) => (
                       <TableRow key={client.id} className="hover:bg-muted/30 transition-colors">
@@ -940,6 +961,15 @@ function ClientsPage() {
               {isLoading ? (
                 <div className="p-8 text-center">
                   <Loader2 className="h-6 w-6 animate-spin mx-auto text-primary" />
+                </div>
+              ) : isError ? (
+                <div className="p-8 text-center">
+                  <p className="text-sm text-destructive mb-3">
+                    {error instanceof Error ? error.message : "Não foi possível carregar os clientes."}
+                  </p>
+                  <Button variant="outline" size="sm" onClick={() => refetch()}>
+                    Tentar novamente
+                  </Button>
                 </div>
               ) : clients.length > 0 ? (
                 clients.map((client) => {
