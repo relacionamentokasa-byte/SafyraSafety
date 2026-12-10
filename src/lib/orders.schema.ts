@@ -3,7 +3,7 @@ import { z } from "zod";
 export const orderItemSchema = z.object({
   product_id: z.string().min(1, "Selecione um produto"),
   manufacturer_id: z.string().uuid().nullable().optional(),
-  price_table_item_id: z.string().uuid("Selecione uma tabela de preço").nullable(),
+  price_table_item_id: z.string().uuid("Tabela de preço inválida").nullable().optional(),
   quantity: z.number().finite().min(0.0001, "Quantidade inválida"),
   requested_unit_price: z
     .number()
@@ -15,9 +15,6 @@ export const orderItemSchema = z.object({
     .finite()
     .min(0, "Desconto inválido")
     .max(100, "Desconto inválido"),
-}).refine((item) => Boolean(item.price_table_item_id), {
-  message: "Selecione uma tabela de preço para este produto",
-  path: ["price_table_item_id"],
 });
 
 export const orderFormSchema = z.object({

@@ -496,19 +496,24 @@ async function resolveLegacyItems(values: OrderFormValues): Promise<{
     if (!Number.isFinite(requestedDiscount) || requestedDiscount < 0 || requestedDiscount > 100) {
       throw new OrderServiceError("DISCOUNT_INVALID");
     }
-    if (!Number.isFinite(basePrice) || basePrice <= 0) {
-      throw new OrderServiceError("PRODUCT_HAS_NO_VALID_PRICE");
-    }
 
     const requestedUnitPrice = Number(item.requested_unit_price);
-    if (Number.isFinite(requestedUnitPrice) && (requestedUnitPrice < 0 || requestedUnitPrice > basePrice)) {
+    if (Number.isFinite(requestedUnitPrice) && requestedUnitPrice < 0) {
       throw new OrderServiceError("UNIT_PRICE_INVALID");
+    }
+    const effectiveBasePrice = basePrice > 0
+      ? basePrice
+      : Number.isFinite(requestedUnitPrice)
+        ? requestedUnitPrice
+        : 0;
+    if (effectiveBasePrice <= 0) {
+      throw new OrderServiceError("PRODUCT_HAS_NO_VALID_PRICE");
     }
     const unitPrice = Number.isFinite(requestedUnitPrice)
       ? roundCurrency(requestedUnitPrice)
-      : roundCurrency(basePrice * (1 - requestedDiscount / 100));
+      : roundCurrency(effectiveBasePrice * (1 - requestedDiscount / 100));
 
-    const lineGross = roundCurrency(quantity * basePrice);
+    const lineGross = roundCurrency(quantity * effectiveBasePrice);
     const lineSubtotal = roundCurrency(quantity * unitPrice);
     const lineDiscount = roundCurrency(lineGross - lineSubtotal);
 
