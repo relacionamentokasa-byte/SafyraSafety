@@ -449,6 +449,17 @@ function cleanCnpj(cnpj: string): string {
   return cnpj.replace(/\D/g, '');
 }
 
+function normalizeRepresentativeName(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/\b(ltda|eireli|me|epp)\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
 /**
  * Parser de texto do PDF de Orçamento / Pedido da Indústria
  * Multi-estratégia para garantir extração 100% resiliente de qualquer espelho/layout de fábrica
@@ -561,6 +572,13 @@ export function extractOrderFromText(text: string): ParsedPDFOrder {
   }
 
   // 4. Orçamento e Condição
+  const sellerLabelPattern = /^(?:vendedor|representante|consultor(?:\s+comercial)?)(?:\s*[:\-]\s*)?/i;
+  const sellerLabelIdx = lines.findIndex(line => sellerLabelPattern.test(line));
+  if (sellerLabelIdx !== -1) {
+    const sellerOnLabelLine = lines[sellerLabelIdx].replace(sellerLabelPattern, '').trim();
+    data.seller = sellerOnLabelLine || lines[sellerLabelIdx + 1] || '';
+  }
+
   const orcIdx = lines.findIndex(l => l === 'ORÇAMENTO' || (l.includes('Número') && l.includes('Token')));
   if (orcIdx !== -1) {
     const emissionIdx = lines.findIndex((l, idx) => idx >= orcIdx && /\d{2}\/\d{2}\/\d{2,4}/.test(l));
@@ -570,7 +588,9 @@ export function extractOrderFromText(text: string): ParsedPDFOrder {
       data.emissionDate = lines[emissionIdx];
       data.paymentCondition = lines[emissionIdx + 1] || '28/35/42';
       data.shippingType = lines[emissionIdx + 2] || 'CIF';
-      data.seller = [lines[emissionIdx + 3], lines[emissionIdx + 4]].filter(Boolean).join(' ');
+      if (!data.seller) {
+        data.seller = [lines[emissionIdx + 3], lines[emissionIdx + 4]].filter(Boolean).join(' ');
+      }
     }
   }
 
@@ -1095,10 +1115,10 @@ export const processOrderPDFServer = createServerFn({ method: "POST" })
       .eq('user_id', context.userId)
       .maybeSingle();
     const { data: reps } = await supabaseAdmin.from('representatives').select('id, name');
-    const sellerName = parsed.seller.trim().toLowerCase();
+    const sellerName = normalizeRepresentativeName(parsed.seller);
     const sellerRepresentative = sellerName
       ? reps?.find((representative) => {
-          const representativeName = representative.name.trim().toLowerCase();
+          const representativeName = normalizeRepresentativeName(representative.name);
           return representativeName === sellerName ||
             representativeName.includes(sellerName) ||
             sellerName.includes(representativeName);
