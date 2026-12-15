@@ -449,35 +449,6 @@ function cleanCnpj(cnpj: string): string {
   return cnpj.replace(/\D/g, '');
 }
 
-function normalizeRepresentativeName(name: string): string {
-  return name
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/\b(vendedor|representante|consultor(?:\s+comercial)?|ltda|eireli|me|epp)\b/g, ' ')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-    .replace(/\s+/g, ' ');
-}
-
-function representativeNamesMatch(pdfName: string, representativeName: string): boolean {
-  const normalizedPdfName = normalizeRepresentativeName(pdfName);
-  const normalizedRepresentativeName = normalizeRepresentativeName(representativeName);
-  if (!normalizedPdfName || !normalizedRepresentativeName) return false;
-  if (
-    normalizedPdfName === normalizedRepresentativeName ||
-    normalizedPdfName.includes(normalizedRepresentativeName) ||
-    normalizedRepresentativeName.includes(normalizedPdfName)
-  ) {
-    return true;
-  }
-
-  const pdfTokens = new Set(normalizedPdfName.split(' '));
-  const representativeTokens = normalizedRepresentativeName.split(' ');
-  return representativeTokens.length >= 2 &&
-    representativeTokens.every(token => pdfTokens.has(token));
-}
-
 /**
  * Parser de texto do PDF de Orçamento / Pedido da Indústria
  * Multi-estratégia para garantir extração 100% resiliente de qualquer espelho/layout de fábrica
@@ -1126,71 +1097,26 @@ export const processOrderPDFServer = createServerFn({ method: "POST" })
       }
     }
 
-    // 2. Identificar o representante autenticado ou o vendedor descrito no PDF
-    const { data: profile, error: profileError } = await supabaseAdmin
-      .from('profiles')
-      .select('representative_id')
-      .eq('id', context.userId)
+    // 2. Identificar o representante autenticado pelo vínculo real da conta
+    const { data: linkedRepresentative, error: linkedRepresentativeError } = await supabaseAdmin
+      .from('representatives')
+      .select('id, name')
+      .eq('user_id', context.userId)
       .maybeSingle();
-    if (profileError) throw profileError;
-
-    const { data: profileRepresentative, error: profileRepresentativeError } = profile?.representative_id
-      ? await supabaseAdmin
-          .from('representatives')
-          .select('id, name')
-          .eq('id', profile.representative_id)
-          .maybeSingle()
-      : { data: null, error: null };
-    if (profileRepresentativeError) throw profileRepresentativeError;
-
-    const { data: linkedRepresentative, error: linkedRepresentativeError } = !profileRepresentative
-      ? await supabaseAdmin
-          .from('representatives')
-          .select('id, name')
-          .eq('user_id', context.userId)
-          .maybeSingle()
-      : { data: null, error: null };
     if (linkedRepresentativeError) throw linkedRepresentativeError;
 
-    const tokenEmail = typeof context.claims?.email === 'string'
-      ? context.claims.email.trim().toLowerCase()
-      : '';
-    const { data: emailRepresentative, error: emailRepresentativeError } = !profileRepresentative && !linkedRepresentative && tokenEmail
-      ? await supabaseAdmin
-          .from('representatives')
-          .select('id, name')
-          .ilike('email', tokenEmail)
-          .maybeSingle()
-      : { data: null, error: null };
-    if (emailRepresentativeError) throw emailRepresentativeError;
-
-    const userRepresentative = profileRepresentative || linkedRepresentative || emailRepresentative;
-    const { data: reps, error: representativesError } = await supabaseAdmin
-      .from('representatives')
-      .select('id, name');
-    if (representativesError) throw representativesError;
-
-    const sellerRepresentative = parsed.seller.trim()
-      ? reps?.find((representative) => representativeNamesMatch(parsed.seller, representative.name))
-      : null;
+    if (!linkedRepresentative) {
+      throw new Error('Sua conta não está vinculada a um representante. Solicite ao administrador o ajuste do usuário.');
+    }
 
     console.info('[PDF Import] Representante identificado', {
       userId: context.userId,
-      seller: parsed.seller,
-      linkedByProfile: Boolean(profileRepresentative),
-      linkedByUser: Boolean(linkedRepresentative),
-      linkedByEmail: Boolean(emailRepresentative),
-      matchedBySeller: Boolean(sellerRepresentative),
+      sellerPresent: Boolean(parsed.seller.trim()),
     });
-    const matchedRepresentative = userRepresentative
-      ? { id: userRepresentative.id, name: userRepresentative.name }
-      : sellerRepresentative
-        ? { id: sellerRepresentative.id, name: sellerRepresentative.name }
-        : null;
-
-    if (!matchedRepresentative) {
-      throw new Error('Não foi possível identificar o representante deste usuário ou vendedor no PDF.');
-    }
+    const matchedRepresentative = {
+      id: linkedRepresentative.id,
+      name: linkedRepresentative.name,
+    };
 
 
     // Detectar fabricante pelo texto do pedido (Medix, Libus, Nutriex)
