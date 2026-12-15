@@ -88,7 +88,8 @@ export const saveImportedOrderServer = createServerFn({ method: "POST" })
     try {
       const { data: rpcResult, error: rpcError } = await supabaseAdmin.rpc('import_pdf_order_atomic', {
         p_order_data: matchedData,
-        p_user_id: userId || null
+        // A associação do pedido vem do representante validado no PDF.
+        p_user_id: null
       });
 
       if (!rpcError && rpcResult && (rpcResult as any).orderId) {
@@ -122,15 +123,9 @@ export const saveImportedOrderServer = createServerFn({ method: "POST" })
       }
 
       if (!clientId) {
-        // Associar o cliente ao representante autenticado, sem usar um usuário padrão
-        const { data: userRep } = await supabaseAdmin
-          .from('representatives')
-          .select('id')
-          .eq('user_id', userId)
-          .maybeSingle();
-        const targetRepId = userRep?.id || matchedData.matchedRepresentative?.id;
+        const targetRepId = matchedData.matchedRepresentative?.id;
         if (!targetRepId) {
-          throw new Error('Não foi possível identificar o representante deste usuário. Associe um representante à sua conta antes de importar o pedido.');
+          throw new Error('O representante informado no PDF não foi encontrado no cadastro.');
         }
 
         const clientPayload = {
@@ -273,14 +268,9 @@ export const saveImportedOrderServer = createServerFn({ method: "POST" })
     const orderNumber = matchedData.parsed.budgetNumber || String(Math.floor(100000 + Math.random() * 900000));
     const totalAmount = matchedData.parsed.totals.totalAmount || validItems.reduce((s, i) => s + i.totalPrice, 0);
 
-    const { data: userRepForOrder } = await supabaseAdmin
-      .from('representatives')
-      .select('id')
-      .eq('user_id', userId)
-      .maybeSingle();
-    const finalRepId = userRepForOrder?.id || matchedData.matchedRepresentative?.id;
+    const finalRepId = matchedData.matchedRepresentative?.id;
     if (!finalRepId) {
-      throw new Error('Não foi possível identificar o representante deste usuário. Associe um representante à sua conta antes de importar o pedido.');
+      throw new Error('O representante informado no PDF não foi encontrado no cadastro.');
     }
 
     // Verificar se já existe pedido com este número de orçamento
@@ -447,6 +437,57 @@ export const saveImportedOrderServer = createServerFn({ method: "POST" })
 
 function cleanCnpj(cnpj: string): string {
   return cnpj.replace(/\D/g, '');
+}
+
+function normalizeRepresentativeName(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/\b(vendedor|representante|consultor(?:\s+comercial)?|ltda|eireli|me|epp)\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+function findRepresentativeBySeller(
+  seller: string,
+  representatives: Array<{ id: string; name: string }>
+): { id: string; name: string } | null {
+  const normalizedSeller = normalizeRepresentativeName(seller);
+  if (!normalizedSeller) return null;
+
+  const normalized = representatives
+    .map(representative => ({
+      representative,
+      normalizedName: normalizeRepresentativeName(representative.name)
+    }))
+    .filter(entry => entry.normalizedName);
+
+  const exact = normalized.find(entry => entry.normalizedName === normalizedSeller);
+  if (exact) return exact.representative;
+
+  // OCR e layouts variam: aceita quando o nome cadastrado aparece por inteiro no
+  // texto do PDF, mas só se houver um único candidato para evitar vínculo errado.
+  const contained = normalized.filter(
+    entry =>
+      entry.normalizedName.includes(normalizedSeller) ||
+      normalizedSeller.includes(entry.normalizedName)
+  );
+  if (contained.length > 0) {
+    const longest = contained.reduce((a, b) =>
+      b.normalizedName.length > a.normalizedName.length ? b : a
+    );
+    const ambiguous = contained.some(
+      entry =>
+        entry !== longest &&
+        !longest.normalizedName.includes(entry.normalizedName) &&
+        !entry.normalizedName.includes(longest.normalizedName)
+    );
+    if (!ambiguous) return longest.representative;
+  }
+
+  return null;
 }
 
 /**
@@ -1037,7 +1078,7 @@ export function extractOrderFromText(text: string): ParsedPDFOrder {
 export const processOrderPDFServer = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((data: { base64Pdf?: string; rawText?: string }) => data)
-  .handler(async ({ data, context }): Promise<MatchedPDFOrderData> => {
+  .handler(async ({ data }): Promise<MatchedPDFOrderData> => {
     let extractedText = (data.rawText || '').trim();
 
     if (!extractedText && data.base64Pdf) {
@@ -1097,26 +1138,26 @@ export const processOrderPDFServer = createServerFn({ method: "POST" })
       }
     }
 
-    // 2. Identificar o representante autenticado pelo vínculo real da conta
-    const { data: linkedRepresentative, error: linkedRepresentativeError } = await supabaseAdmin
+    // 2. Identificar o representante informado no PDF
+    const { data: representatives, error: representativesError } = await supabaseAdmin
       .from('representatives')
-      .select('id, name')
-      .eq('user_id', context.userId)
-      .maybeSingle();
-    if (linkedRepresentativeError) throw linkedRepresentativeError;
+      .select('id, name');
+    if (representativesError) throw representativesError;
 
-    if (!linkedRepresentative) {
-      throw new Error('Sua conta não está vinculada a um representante. Solicite ao administrador o ajuste do usuário.');
+    const matchedRepresentative = findRepresentativeBySeller(parsed.seller, representatives || []);
+    if (!matchedRepresentative) {
+      throw new Error(
+        parsed.seller.trim()
+          ? `O representante "${parsed.seller}" informado no PDF não foi encontrado no cadastro.`
+          : 'O PDF não informa um representante. Verifique o arquivo antes de importar.'
+      );
     }
 
-    console.info('[PDF Import] Representante identificado', {
-      userId: context.userId,
+    console.info('[PDF Import] Representante identificado pelo PDF', {
+      representativeId: matchedRepresentative.id,
       sellerPresent: Boolean(parsed.seller.trim()),
     });
-    const matchedRepresentative = {
-      id: linkedRepresentative.id,
-      name: linkedRepresentative.name,
-    };
+
 
 
     // Detectar fabricante pelo texto do pedido (Medix, Libus, Nutriex)
