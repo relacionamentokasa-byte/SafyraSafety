@@ -185,11 +185,7 @@ export const saveImportedOrderServer = createServerFn({ method: "POST" })
       totalPrice: number;
     }> = [];
 
-    let defaultManufacturerId: string | null = null;
-    const { data: mfs } = await supabaseAdmin.from('manufacturers').select('id, name');
-    if (mfs && mfs.length > 0) {
-      defaultManufacturerId = mfs[0].id;
-    }
+    const defaultManufacturerId: string | null = null;
 
     for (const item of matchedData.matchedItems) {
       const itemQty = Math.max(1, item.quantity || 1);
@@ -508,17 +504,35 @@ export function extractOrderFromText(text: string): ParsedPDFOrder {
   }
   const cnpjLineIdx = lines.findIndex(l => /\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/.test(l) || /\b\d{14}\b/.test(l.replace(/\D/g, '')));
   if (cnpjLineIdx !== -1) {
-    data.client.cnpj = lines[cnpjLineIdx];
-    if (cnpjLineIdx >= 3) {
-      data.client.code = lines[cnpjLineIdx - 3];
-      data.client.legalName = lines[cnpjLineIdx - 2];
-      data.client.tradeName = lines[cnpjLineIdx - 1];
-    } else if (cnpjLineIdx >= 1) {
-      data.client.tradeName = lines[cnpjLineIdx - 1];
-      data.client.legalName = lines[cnpjLineIdx - 1];
+    const cnpjLine = lines[cnpjLineIdx];
+    const formattedCnpj = cnpjLine.match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/)?.[0];
+    const compactCnpj = cnpjLine.replace(/\D/g, '').match(/\d{14}/)?.[0];
+    data.client.cnpj = formattedCnpj || compactCnpj || data.client.cnpj;
+
+    const isClientName = (line: string) =>
+      Boolean(line) &&
+      !/\d{5}-\d{3}/.test(line) &&
+      !/^\d+$/.test(line.replace(/\D/g, '')) &&
+      !/^(?:cep|cnpj|cpf|ie|inscri[cç][aã]o|telefone|tel|fone|endereço|tipo end)/i.test(line) &&
+      !/\b(?:goi[aâ]nia|s[aã]o paulo|rio de janeiro)\b/i.test(line) &&
+      !/^[A-Z]{2}$/.test(line);
+
+    const previousNames = lines.slice(Math.max(0, cnpjLineIdx - 3), cnpjLineIdx).filter(isClientName);
+    if (previousNames.length > 0) {
+      data.client.tradeName = previousNames[previousNames.length - 1];
+      data.client.legalName = previousNames.length > 1
+        ? previousNames[previousNames.length - 2]
+        : data.client.tradeName;
     }
-    if (lines[cnpjLineIdx + 1]) data.client.ie = lines[cnpjLineIdx + 1];
-    if (lines[cnpjLineIdx + 2]) data.client.phone = lines[cnpjLineIdx + 2];
+
+    const nextLine = lines[cnpjLineIdx + 1] || '';
+    const phoneLine = lines[cnpjLineIdx + 2] || '';
+    if (nextLine && !/^(?:ie|inscri[cç][aã]o)/i.test(nextLine) && !/\d{5}-\d{3}/.test(nextLine)) {
+      data.client.ie = nextLine;
+    }
+    if (/\(?\d{2}\)?\s*\d{4,5}[- ]?\d{4}/.test(phoneLine)) {
+      data.client.phone = phoneLine;
+    }
   }
 
   // Fallback para nomes de cliente por rótulos (comum no layout Medix)
@@ -567,9 +581,6 @@ export function extractOrderFromText(text: string): ParsedPDFOrder {
       data.emissionDate = lines[emissionIdx];
       data.paymentCondition = lines[emissionIdx + 1] || '28/35/42';
       data.shippingType = lines[emissionIdx + 2] || 'CIF';
-      if (!data.seller) {
-        data.seller = [lines[emissionIdx + 3], lines[emissionIdx + 4]].filter(Boolean).join(' ');
-      }
     }
   }
 

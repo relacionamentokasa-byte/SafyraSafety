@@ -192,7 +192,14 @@ function OrderDetailsPage() {
           opportunity:opportunities(title),
           items:order_items(
             *,
-            product:products(name, code, sku, unit)
+            product:products(
+              name,
+              code,
+              sku,
+              unit,
+              manufacturer_id,
+              manufacturer:manufacturers(id, name, logo_path)
+            )
           ),
           history:order_history(*),
           payments:order_payments(*)

@@ -114,7 +114,7 @@ export const fetchOrdersServer = createServerFn({ method: "POST" })
 
     if (error) {
       console.error("[fetchOrdersServer] Erro:", error);
-      return { data: [], count: 0, stats: [] };
+      throw new Error(`Não foi possível carregar os pedidos: ${error.message}`);
     }
 
     // Buscar estatísticas dinâmicas aplicando os mesmos filtros de período e fabricante (sem paginação e sem status)
@@ -230,7 +230,14 @@ export const fetchOrderDetailsServer = createServerFn({ method: "POST" })
         opportunity:opportunities(title),
         items:order_items(
           *,
-          product:products(name, code, sku, unit)
+          product:products(
+            name,
+            code,
+            sku,
+            unit,
+            manufacturer_id,
+            manufacturer:manufacturers(id, name, logo_path)
+          )
         ),
         history:order_history(*),
         payments:order_payments(*)
