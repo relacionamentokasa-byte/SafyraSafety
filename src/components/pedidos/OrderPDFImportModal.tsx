@@ -272,7 +272,7 @@ export function OrderPDFImportModal({ open, onOpenChange }: OrderPDFImportModalP
                   <div className="flex items-center gap-1.5 mt-0.5">
                     <Building2 className="w-3.5 h-3.5 text-primary shrink-0" />
                     <span className="font-semibold text-foreground truncate">
-                      {matchedData.matchedClient?.name}
+                      {matchedData.matchedClient?.name || matchedData.parsed.client.tradeName || matchedData.parsed.client.legalName || 'Cliente não identificado'}
                     </span>
                   </div>
                   <span className="text-[10px] text-muted-foreground font-mono">
@@ -292,6 +292,9 @@ export function OrderPDFImportModal({ open, onOpenChange }: OrderPDFImportModalP
                   </div>
                   <span className="text-[10px] text-muted-foreground">
                     Vendedor no PDF: {matchedData.parsed.seller || 'não informado'}
+                  </span>
+                  <span className="text-[10px] text-muted-foreground block">
+                    Indústria: {matchedData.manufacturer?.name || 'não identificada'}
                   </span>
                 </div>
               </div>
@@ -348,6 +351,9 @@ export function OrderPDFImportModal({ open, onOpenChange }: OrderPDFImportModalP
                       </div>
                       <span className="text-[10px] text-muted-foreground mt-0.5 block">
                         {item.quantity} un x R$ {item.unitPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground block">
+                        Indústria: {item.manufacturer_name || item.product?.manufacturer_name || matchedData.manufacturer?.name || 'não identificada'}
                       </span>
                     </div>
 

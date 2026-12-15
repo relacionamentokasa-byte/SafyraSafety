@@ -50,7 +50,27 @@ export const fetchOrdersServer = createServerFn({ method: "POST" })
       .order('created_at', { ascending: false });
 
     if (search) {
-      query = query.or(`order_number.ilike.%${search}%,billing_notes.ilike.%${search}%,commercial_notes.ilike.%${search}%,internal_notes.ilike.%${search}%`);
+      const escapedSearch = search.replace(/[%_,]/g, match => `\\${match}`);
+      const { data: matchingClients, error: clientSearchError } = await supabaseAdmin
+        .from('clients')
+        .select('id')
+        .or(`name.ilike.%${escapedSearch}%,trade_name.ilike.%${escapedSearch}%,legal_name.ilike.%${escapedSearch}%,cnpj.ilike.%${escapedSearch}%`);
+
+      if (clientSearchError) {
+        throw new Error(`Não foi possível pesquisar os clientes: ${clientSearchError.message}`);
+      }
+
+      const matchingClientIds = (matchingClients || []).map(client => client.id);
+      const searchParts = [
+        `order_number.ilike.%${escapedSearch}%`,
+        `billing_notes.ilike.%${escapedSearch}%`,
+        `commercial_notes.ilike.%${escapedSearch}%`,
+        `internal_notes.ilike.%${escapedSearch}%`
+      ];
+      if (matchingClientIds.length > 0) {
+        searchParts.push(`client_id.in.(${matchingClientIds.join(',')})`);
+      }
+      query = query.or(searchParts.join(','));
     }
 
     if (status !== 'all') {

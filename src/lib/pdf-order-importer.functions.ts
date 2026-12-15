@@ -47,6 +47,10 @@ export interface MatchedPDFOrderData {
     cnpj: string;
     isNew: boolean;
   } | null;
+  manufacturer: {
+    id: string;
+    name: string;
+  } | null;
   matchedRepresentative: {
     id: string;
     name: string;
@@ -64,6 +68,8 @@ export interface MatchedPDFOrderData {
       manufacturer_id: string | null;
       manufacturer_name?: string;
     } | null;
+    manufacturer_id: string | null;
+    manufacturer_name?: string;
     priceTableItemId: string | null;
     status: 'matched' | 'not_found';
   }>;
@@ -185,7 +191,7 @@ export const saveImportedOrderServer = createServerFn({ method: "POST" })
       totalPrice: number;
     }> = [];
 
-    const defaultManufacturerId: string | null = null;
+    const defaultManufacturerId: string | null = matchedData.manufacturer?.id || null;
 
     for (const item of matchedData.matchedItems) {
       const itemQty = Math.max(1, item.quantity || 1);
@@ -1071,32 +1077,43 @@ export const processOrderPDFServer = createServerFn({ method: "POST" })
     // Conectar ao Supabase para cruzar dados
     const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
 
-    // 1. Cruzar Cliente por CNPJ
+    // 1. Cruzar Cliente por CNPJ e, quando necessário, por nome
     let matchedClient: MatchedPDFOrderData['matchedClient'] = null;
     const cleanClientCnpj = cleanCnpj(parsed.client.cnpj);
+    const normalizeName = (value: string) => value
+      .normalize('NFD')
+      .replace(/[\\u0300-\\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+    const parsedClientNames = [parsed.client.tradeName, parsed.client.legalName]
+      .map(normalizeName)
+      .filter(Boolean);
 
-    if (cleanClientCnpj) {
-      const { data: dbClients } = await supabaseAdmin
-        .from('clients')
-        .select('id, name, trade_name, legal_name, cnpj');
-
-      const found = dbClients?.find(c => cleanCnpj(c.cnpj || '') === cleanClientCnpj);
-      if (found) {
-        matchedClient = {
-          id: found.id,
-          name: found.name || found.trade_name || found.legal_name || parsed.client.tradeName,
-          cnpj: found.cnpj,
-          isNew: false
-        };
-      } else {
-        matchedClient = {
-          id: '',
-          name: parsed.client.tradeName || parsed.client.legalName,
-          cnpj: parsed.client.cnpj,
-          isNew: true
-        };
-      }
+    const { data: dbClients, error: clientsError } = await supabaseAdmin
+      .from('clients')
+      .select('id, name, trade_name, legal_name, cnpj');
+    if (clientsError) {
+      throw new Error(`Não foi possível consultar os clientes: ${clientsError.message}`);
     }
+
+    const found = dbClients?.find(c => {
+      if (cleanClientCnpj && cleanCnpj(c.cnpj || '') === cleanClientCnpj) return true;
+      const names = [c.name, c.trade_name, c.legal_name].map(value => normalizeName(value || '')).filter(Boolean);
+      return parsedClientNames.some(parsedName => names.some(name => name === parsedName || name.includes(parsedName) || parsedName.includes(name)));
+    });
+
+    matchedClient = found ? {
+      id: found.id,
+      name: found.name || found.trade_name || found.legal_name || parsed.client.tradeName,
+      cnpj: found.cnpj,
+      isNew: false
+    } : {
+      id: '',
+      name: parsed.client.tradeName || parsed.client.legalName,
+      cnpj: parsed.client.cnpj,
+      isNew: true
+    };
 
     // O representante é selecionado manualmente na prévia antes da gravação.
     const matchedRepresentative = null;
@@ -1179,8 +1196,10 @@ export const processOrderPDFServer = createServerFn({ method: "POST" })
           name: prod.name,
           sku: prod.sku,
           manufacturer_id: targetMfgId,
-          manufacturer_name: (prod.manufacturer as any)?.name
+          manufacturer_name: (prod.manufacturer as any)?.name || (targetMfgId ? mfsList?.find(m => m.id === targetMfgId)?.name : undefined)
         } : null,
+        manufacturer_id: targetMfgId,
+        manufacturer_name: mfsList?.find(m => m.id === targetMfgId)?.name,
         priceTableItemId: ptItem?.id || null,
         status: prod ? 'matched' : 'not_found'
       };
@@ -1189,6 +1208,12 @@ export const processOrderPDFServer = createServerFn({ method: "POST" })
     return {
       parsed,
       matchedClient,
+      manufacturer: orderManufacturerId
+        ? {
+            id: orderManufacturerId,
+            name: mfsList?.find(m => m.id === orderManufacturerId)?.name || 'Indústria identificada'
+          }
+        : null,
       matchedRepresentative,
       matchedItems
     };
