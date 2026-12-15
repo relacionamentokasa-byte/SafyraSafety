@@ -454,10 +454,28 @@ function normalizeRepresentativeName(name: string): string {
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
-    .replace(/\b(ltda|eireli|me|epp)\b/g, ' ')
+    .replace(/\b(vendedor|representante|consultor(?:\s+comercial)?|ltda|eireli|me|epp)\b/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim()
     .replace(/\s+/g, ' ');
+}
+
+function representativeNamesMatch(pdfName: string, representativeName: string): boolean {
+  const normalizedPdfName = normalizeRepresentativeName(pdfName);
+  const normalizedRepresentativeName = normalizeRepresentativeName(representativeName);
+  if (!normalizedPdfName || !normalizedRepresentativeName) return false;
+  if (
+    normalizedPdfName === normalizedRepresentativeName ||
+    normalizedPdfName.includes(normalizedRepresentativeName) ||
+    normalizedRepresentativeName.includes(normalizedPdfName)
+  ) {
+    return true;
+  }
+
+  const pdfTokens = new Set(normalizedPdfName.split(' '));
+  const representativeTokens = normalizedRepresentativeName.split(' ');
+  return representativeTokens.length >= 2 &&
+    representativeTokens.every(token => pdfTokens.has(token));
 }
 
 /**
@@ -1109,21 +1127,42 @@ export const processOrderPDFServer = createServerFn({ method: "POST" })
     }
 
     // 2. Identificar o representante autenticado ou o vendedor descrito no PDF
-    const { data: userRepresentative } = await supabaseAdmin
+    const { data: linkedRepresentative, error: linkedRepresentativeError } = await supabaseAdmin
       .from('representatives')
       .select('id, name')
       .eq('user_id', context.userId)
       .maybeSingle();
-    const { data: reps } = await supabaseAdmin.from('representatives').select('id, name');
-    const sellerName = normalizeRepresentativeName(parsed.seller);
-    const sellerRepresentative = sellerName
-      ? reps?.find((representative) => {
-          const representativeName = normalizeRepresentativeName(representative.name);
-          return representativeName === sellerName ||
-            representativeName.includes(sellerName) ||
-            sellerName.includes(representativeName);
-        })
+    if (linkedRepresentativeError) throw linkedRepresentativeError;
+
+    const tokenEmail = typeof context.claims?.email === 'string'
+      ? context.claims.email.trim().toLowerCase()
+      : '';
+    const { data: emailRepresentative, error: emailRepresentativeError } = !linkedRepresentative && tokenEmail
+      ? await supabaseAdmin
+          .from('representatives')
+          .select('id, name')
+          .ilike('email', tokenEmail)
+          .maybeSingle()
+      : { data: null, error: null };
+    if (emailRepresentativeError) throw emailRepresentativeError;
+
+    const userRepresentative = linkedRepresentative || emailRepresentative;
+    const { data: reps, error: representativesError } = await supabaseAdmin
+      .from('representatives')
+      .select('id, name');
+    if (representativesError) throw representativesError;
+
+    const sellerRepresentative = parsed.seller.trim()
+      ? reps?.find((representative) => representativeNamesMatch(parsed.seller, representative.name))
       : null;
+
+    console.info('[PDF Import] Representante identificado', {
+      userId: context.userId,
+      seller: parsed.seller,
+      linkedByUser: Boolean(linkedRepresentative),
+      linkedByEmail: Boolean(emailRepresentative),
+      matchedBySeller: Boolean(sellerRepresentative),
+    });
     const matchedRepresentative = userRepresentative
       ? { id: userRepresentative.id, name: userRepresentative.name }
       : sellerRepresentative
