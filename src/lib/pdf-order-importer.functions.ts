@@ -439,57 +439,6 @@ function cleanCnpj(cnpj: string): string {
   return cnpj.replace(/\D/g, '');
 }
 
-function normalizeRepresentativeName(name: string): string {
-  return name
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/\b(vendedor|representante|consultor(?:\s+comercial)?|ltda|eireli|me|epp)\b/g, ' ')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-    .replace(/\s+/g, ' ');
-}
-
-function findRepresentativeBySeller(
-  seller: string,
-  representatives: Array<{ id: string; name: string }>
-): { id: string; name: string } | null {
-  const normalizedSeller = normalizeRepresentativeName(seller);
-  if (!normalizedSeller) return null;
-
-  const normalized = representatives
-    .map(representative => ({
-      representative,
-      normalizedName: normalizeRepresentativeName(representative.name)
-    }))
-    .filter(entry => entry.normalizedName);
-
-  const exact = normalized.find(entry => entry.normalizedName === normalizedSeller);
-  if (exact) return exact.representative;
-
-  // OCR e layouts variam: aceita quando o nome cadastrado aparece por inteiro no
-  // texto do PDF, mas só se houver um único candidato para evitar vínculo errado.
-  const contained = normalized.filter(
-    entry =>
-      entry.normalizedName.includes(normalizedSeller) ||
-      normalizedSeller.includes(entry.normalizedName)
-  );
-  if (contained.length > 0) {
-    const longest = contained.reduce((a, b) =>
-      b.normalizedName.length > a.normalizedName.length ? b : a
-    );
-    const ambiguous = contained.some(
-      entry =>
-        entry !== longest &&
-        !longest.normalizedName.includes(entry.normalizedName) &&
-        !entry.normalizedName.includes(longest.normalizedName)
-    );
-    if (!ambiguous) return longest.representative;
-  }
-
-  return null;
-}
-
 /**
  * Parser de texto do PDF de Orçamento / Pedido da Indústria
  * Multi-estratégia para garantir extração 100% resiliente de qualquer espelho/layout de fábrica
@@ -1138,27 +1087,8 @@ export const processOrderPDFServer = createServerFn({ method: "POST" })
       }
     }
 
-    // 2. Identificar o representante informado no PDF
-    const { data: representatives, error: representativesError } = await supabaseAdmin
-      .from('representatives')
-      .select('id, name');
-    if (representativesError) throw representativesError;
-
-    const matchedRepresentative = findRepresentativeBySeller(parsed.seller, representatives || []);
-    if (!matchedRepresentative) {
-      throw new Error(
-        parsed.seller.trim()
-          ? `O representante "${parsed.seller}" informado no PDF não foi encontrado no cadastro.`
-          : 'O PDF não informa um representante. Verifique o arquivo antes de importar.'
-      );
-    }
-
-    console.info('[PDF Import] Representante identificado pelo PDF', {
-      representativeId: matchedRepresentative.id,
-      sellerPresent: Boolean(parsed.seller.trim()),
-    });
-
-
+    // O representante é selecionado manualmente na prévia antes da gravação.
+    const matchedRepresentative = null;
 
     // Detectar fabricante pelo texto do pedido (Medix, Libus, Nutriex)
     const upperText = extractedText.toUpperCase();

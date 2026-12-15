@@ -28,6 +28,7 @@ import { processOrderPDFServer, saveImportedOrderServer, type MatchedPDFOrderDat
 import { extractTextFromPDFFile } from '@/lib/pdf-client-extractor';
 import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { getRepresentativeOptions, type RepresentativeOption } from '@/lib/representatives.services';
 
 async function getImportAuthHeaders() {
   const { data: { session }, error } = await supabase.auth.getSession();
@@ -47,6 +48,8 @@ export function OrderPDFImportModal({ open, onOpenChange }: OrderPDFImportModalP
   const [processingStatus, setProcessingStatus] = useState<string>('');
   const [isSaving, setIsSaving] = useState(false);
   const [matchedData, setMatchedData] = useState<MatchedPDFOrderData | null>(null);
+  const [representatives, setRepresentatives] = useState<RepresentativeOption[]>([]);
+  const [selectedRepresentativeId, setSelectedRepresentativeId] = useState('');
   const [fileName, setFileName] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
@@ -107,7 +110,14 @@ export function OrderPDFImportModal({ open, onOpenChange }: OrderPDFImportModalP
         );
       }
 
-      setMatchedData(result);
+      const representativeOptions = await getRepresentativeOptions();
+      if (representativeOptions.length === 0) {
+        throw new Error('Nenhum representante cadastrado está disponível para selecionar.');
+      }
+
+      setRepresentatives(representativeOptions);
+      setSelectedRepresentativeId('');
+      setMatchedData({ ...result, matchedRepresentative: null });
       toast.success(`PDF "${file.name}" processado com sucesso!`);
     } catch (err: any) {
       console.error('Erro no processamento do PDF:', err);
@@ -119,7 +129,19 @@ export function OrderPDFImportModal({ open, onOpenChange }: OrderPDFImportModalP
   };
 
   const handleConfirmAndCreateOrder = async () => {
-    if (!matchedData) return;
+    if (!matchedData || !selectedRepresentativeId) {
+      toast.error('Selecione o representante responsável pelo pedido.');
+      return;
+    }
+
+    const selectedRepresentative = representatives.find(
+      representative => representative.id === selectedRepresentativeId
+    );
+    if (!selectedRepresentative) {
+      toast.error('O representante selecionado não está disponível.');
+      return;
+    }
+
     setIsSaving(true);
 
     try {
@@ -127,7 +149,15 @@ export function OrderPDFImportModal({ open, onOpenChange }: OrderPDFImportModalP
       // quando o navegador não consegue enviar o JWT no header da chamada RPC.
       const serverResult = await saveImportedOrderServer({
         headers: await getImportAuthHeaders(),
-        data: { matchedData }
+        data: {
+          matchedData: {
+            ...matchedData,
+            matchedRepresentative: {
+              id: selectedRepresentative.id,
+              name: selectedRepresentative.name,
+            },
+          },
+        }
       });
 
       const finalOrderId = serverResult.orderId;
@@ -154,6 +184,8 @@ export function OrderPDFImportModal({ open, onOpenChange }: OrderPDFImportModalP
 
   const handleReset = () => {
     setMatchedData(null);
+    setRepresentatives([]);
+    setSelectedRepresentativeId('');
     setFileName('');
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
@@ -259,9 +291,32 @@ export function OrderPDFImportModal({ open, onOpenChange }: OrderPDFImportModalP
                     </Badge>
                   </div>
                   <span className="text-[10px] text-muted-foreground">
-                    Vendedor: {matchedData.matchedRepresentative?.name || matchedData.parsed.seller}
+                    Vendedor no PDF: {matchedData.parsed.seller || 'não informado'}
                   </span>
                 </div>
+              </div>
+
+              <div className="pt-3 border-t">
+                <label htmlFor="pdf-representative" className="text-xs font-semibold text-foreground block mb-1.5">
+                  Representante responsável pelo pedido
+                </label>
+                <select
+                  id="pdf-representative"
+                  value={selectedRepresentativeId}
+                  onChange={(event) => setSelectedRepresentativeId(event.target.value)}
+                  className="w-full h-10 rounded-md border border-input bg-background px-3 text-sm"
+                  disabled={isSaving}
+                >
+                  <option value="">Selecione um representante</option>
+                  {representatives.map((representative) => (
+                    <option key={representative.id} value={representative.id}>
+                      {representative.name}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-muted-foreground mt-1">
+                  A escolha acima será usada para associar o cliente, o pedido e as comissões.
+                </p>
               </div>
             </div>
 
@@ -313,7 +368,7 @@ export function OrderPDFImportModal({ open, onOpenChange }: OrderPDFImportModalP
             Cancelar
           </Button>
           {matchedData && (
-            <Button onClick={handleConfirmAndCreateOrder} disabled={isSaving} className="gap-1.5">
+            <Button onClick={handleConfirmAndCreateOrder} disabled={isSaving || !selectedRepresentativeId} className="gap-1.5">
               {isSaving ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" /> Salvando Pedido...
