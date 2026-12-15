@@ -1127,17 +1127,35 @@ export const processOrderPDFServer = createServerFn({ method: "POST" })
     }
 
     // 2. Identificar o representante autenticado ou o vendedor descrito no PDF
-    const { data: linkedRepresentative, error: linkedRepresentativeError } = await supabaseAdmin
-      .from('representatives')
-      .select('id, name')
-      .eq('user_id', context.userId)
+    const { data: profile, error: profileError } = await supabaseAdmin
+      .from('profiles')
+      .select('representative_id')
+      .eq('id', context.userId)
       .maybeSingle();
+    if (profileError) throw profileError;
+
+    const { data: profileRepresentative, error: profileRepresentativeError } = profile?.representative_id
+      ? await supabaseAdmin
+          .from('representatives')
+          .select('id, name')
+          .eq('id', profile.representative_id)
+          .maybeSingle()
+      : { data: null, error: null };
+    if (profileRepresentativeError) throw profileRepresentativeError;
+
+    const { data: linkedRepresentative, error: linkedRepresentativeError } = !profileRepresentative
+      ? await supabaseAdmin
+          .from('representatives')
+          .select('id, name')
+          .eq('user_id', context.userId)
+          .maybeSingle()
+      : { data: null, error: null };
     if (linkedRepresentativeError) throw linkedRepresentativeError;
 
     const tokenEmail = typeof context.claims?.email === 'string'
       ? context.claims.email.trim().toLowerCase()
       : '';
-    const { data: emailRepresentative, error: emailRepresentativeError } = !linkedRepresentative && tokenEmail
+    const { data: emailRepresentative, error: emailRepresentativeError } = !profileRepresentative && !linkedRepresentative && tokenEmail
       ? await supabaseAdmin
           .from('representatives')
           .select('id, name')
@@ -1146,7 +1164,7 @@ export const processOrderPDFServer = createServerFn({ method: "POST" })
       : { data: null, error: null };
     if (emailRepresentativeError) throw emailRepresentativeError;
 
-    const userRepresentative = linkedRepresentative || emailRepresentative;
+    const userRepresentative = profileRepresentative || linkedRepresentative || emailRepresentative;
     const { data: reps, error: representativesError } = await supabaseAdmin
       .from('representatives')
       .select('id, name');
@@ -1159,6 +1177,7 @@ export const processOrderPDFServer = createServerFn({ method: "POST" })
     console.info('[PDF Import] Representante identificado', {
       userId: context.userId,
       seller: parsed.seller,
+      linkedByProfile: Boolean(profileRepresentative),
       linkedByUser: Boolean(linkedRepresentative),
       linkedByEmail: Boolean(emailRepresentative),
       matchedBySeller: Boolean(sellerRepresentative),
