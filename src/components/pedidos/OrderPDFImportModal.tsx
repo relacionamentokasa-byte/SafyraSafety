@@ -27,6 +27,15 @@ import { useNavigate } from '@tanstack/react-router';
 import { processOrderPDFServer, saveImportedOrderServer, type MatchedPDFOrderData } from '@/lib/pdf-order-importer.functions';
 import { extractTextFromPDFFile } from '@/lib/pdf-client-extractor';
 import { useQueryClient } from '@tanstack/react-query';
+import { supabase } from '@/integrations/supabase/client';
+
+async function getImportAuthHeaders() {
+  const { data: { session }, error } = await supabase.auth.getSession();
+  if (error || !session?.access_token) {
+    throw new Error('Sua sessão expirou. Entre novamente para importar o pedido.');
+  }
+  return { Authorization: `Bearer ${session.access_token}` };
+}
 
 interface OrderPDFImportModalProps {
   open: boolean;
@@ -84,6 +93,7 @@ export function OrderPDFImportModal({ open, onOpenChange }: OrderPDFImportModalP
 
       setProcessingStatus('Analisando cliente, produtos e totais...');
       const result: MatchedPDFOrderData = await processOrderPDFServer({
+        headers: await getImportAuthHeaders(),
         data: { rawText: extractedText }
       });
 
@@ -116,6 +126,7 @@ export function OrderPDFImportModal({ open, onOpenChange }: OrderPDFImportModalP
       // A gravação ocorre exclusivamente no servidor para evitar falhas de autorização
       // quando o navegador não consegue enviar o JWT no header da chamada RPC.
       const serverResult = await saveImportedOrderServer({
+        headers: await getImportAuthHeaders(),
         data: { matchedData }
       });
 
