@@ -515,13 +515,20 @@ export function extractOrderFromText(text: string): ParsedPDFOrder {
     const compactCnpj = cnpjLine.replace(/\D/g, '').match(/\d{14}/)?.[0];
     data.client.cnpj = formattedCnpj || compactCnpj || data.client.cnpj;
 
-    const isClientName = (line: string) =>
-      Boolean(line) &&
-      !/\d{5}-\d{3}/.test(line) &&
-      !/^\d+$/.test(line.replace(/\D/g, '')) &&
-      !/^(?:cep|cnpj|cpf|ie|inscri[cç][aã]o|telefone|tel|fone|endereço|tipo end)/i.test(line) &&
-      !/\b(?:goi[aâ]nia|s[aã]o paulo|rio de janeiro)\b/i.test(line) &&
-      !/^[A-Z]{2}$/.test(line);
+    const isClientName = (line: string) => {
+      const digitCount = (line.match(/\d/g) || []).length;
+      const normalizedLine = line.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+      const looksLikeAddress =
+        /^(?:cep|cnpj|cpf|ie|inscricao|telefone|tel|fone|endereco|tipo end)/i.test(line) ||
+        /(?:goiania|sao paulo|rio de janeiro|belo horizonte|brasilia)\s*[-/ ]\s*[a-z]{2}\s*$/i.test(normalizedLine) ||
+        /\d{5,}[- ]\d{3,}/.test(line) ||
+        digitCount >= 5;
+
+      return Boolean(line) &&
+        !/^\d+$/.test(line.replace(/\D/g, '')) &&
+        !looksLikeAddress &&
+        !/^[A-Z]{2}$/.test(line);
+    };
 
     const previousNames = lines.slice(Math.max(0, cnpjLineIdx - 3), cnpjLineIdx).filter(isClientName);
     if (previousNames.length > 0) {
@@ -1082,7 +1089,7 @@ export const processOrderPDFServer = createServerFn({ method: "POST" })
     const cleanClientCnpj = cleanCnpj(parsed.client.cnpj);
     const normalizeName = (value: string) => value
       .normalize('NFD')
-      .replace(/[\\u0300-\\u036f]/g, '')
+      .replace(/[̀-ͯ]/g, '')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, ' ')
       .trim();
