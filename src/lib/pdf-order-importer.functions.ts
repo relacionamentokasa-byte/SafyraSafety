@@ -519,13 +519,12 @@ export function extractOrderFromText(text: string): ParsedPDFOrder {
       const digitCount = (line.match(/\d/g) || []).length;
       const normalizedLine = line.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
       const looksLikeAddress =
-        /^(?:cep|cnpj|cpf|ie|inscricao|telefone|tel|fone|endereco|tipo end)/i.test(line) ||
+        /^(?:cep|cnpj|cpf|ie|inscricao|telefone|tel|fone|endereco|tipo end|rua|avenida|av\.?|rodovia|estrada|travessa|alameda|praça|praca|quadra|lote)/i.test(line) ||
         /(?:goiania|sao paulo|rio de janeiro|belo horizonte|brasilia)\s*[-/ ]\s*[a-z]{2}\s*$/i.test(normalizedLine) ||
         /\d{5,}[- ]\d{3,}/.test(line) ||
         digitCount >= 5;
 
       return Boolean(line) &&
-        !/^\d+$/.test(line.replace(/\D/g, '')) &&
         !looksLikeAddress &&
         !/^[A-Z]{2}$/.test(line);
     };
