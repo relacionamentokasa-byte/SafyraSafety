@@ -351,7 +351,12 @@ export const saveImportedOrderServer = createServerFn({ method: "POST" })
       product_sku_snapshot: item.productSku
     }));
 
-    await supabaseAdmin.from('order_items').insert(itemsPayload as any);
+    const { error: itemsError } = await supabaseAdmin
+      .from('order_items')
+      .insert(itemsPayload as any);
+    if (itemsError) {
+      throw new Error(`Falha ao salvar itens do pedido: ${itemsError.message}`);
+    }
 
     // Salvar Parcelas
     const fp = matchedData.parsed.paymentCondition || '28/35/42';
@@ -372,10 +377,13 @@ export const saveImportedOrderServer = createServerFn({ method: "POST" })
       };
     });
 
-    const { data: savedPayments } = await supabaseAdmin
+    const { data: savedPayments, error: paymentsError } = await supabaseAdmin
       .from('order_payments')
       .insert(paymentsPayload as any)
       .select('id, value');
+    if (paymentsError || !savedPayments?.length) {
+      throw new Error(`Falha ao salvar parcelas do pedido: ${paymentsError?.message || 'Nenhuma parcela foi criada'}`);
+    }
 
     // Salvar Comissões
     try {
@@ -503,39 +511,63 @@ export function extractOrderFromText(text: string): ParsedPDFOrder {
     text.match(/\b(?:MED|NX|LB)[-_]?(\d{4,8})\b/i);
   if (numMatch) data.budgetNumber = numMatch[1];
 
-  // 2. Cliente (Procurar linha do CNPJ de 14 dígitos ou com formatação)
-  const cnpjMatch = text.match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/) || text.match(/\b\d{14}\b/);
-  if (cnpjMatch) {
-    data.client.cnpj = cnpjMatch[0];
-  }
-  const cnpjLineIdx = lines.findIndex(l => /\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/.test(l) || /\b\d{14}\b/.test(l.replace(/\D/g, '')));
+  // 2. Cliente: priorizar os campos do bloco CLIENTE, nunca o CNPJ do cabeçalho da indústria.
+  const clientBlockStart = lines.findIndex(l => /^CLIENTE$/i.test(l));
+  const clientBlockEnd = clientBlockStart !== -1
+    ? lines.findIndex((l, idx) => idx > clientBlockStart && /^(?:ENDERE[CÇ]O|OR[CÇ]AMENTO|ITENS)$/i.test(l))
+    : -1;
+  const clientEnd = clientBlockEnd !== -1 ? clientBlockEnd : lines.length;
+  const clientStart = clientBlockStart !== -1 ? clientBlockStart : 0;
+  const clientLines = lines.slice(clientStart, clientEnd);
+  const cnpjLineIdx = lines.findIndex((line, idx) =>
+    idx >= clientStart && idx < clientEnd &&
+    (/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/.test(line) || /\b\d{14}\b/.test(line.replace(/\D/g, ''))))
+    ;
+
   if (cnpjLineIdx !== -1) {
     const cnpjLine = lines[cnpjLineIdx];
     const formattedCnpj = cnpjLine.match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/)?.[0];
     const compactCnpj = cnpjLine.replace(/\D/g, '').match(/\d{14}/)?.[0];
-    data.client.cnpj = formattedCnpj || compactCnpj || data.client.cnpj;
+    data.client.cnpj = formattedCnpj || compactCnpj || '';
 
-    const isClientName = (line: string) => {
-      const digitCount = (line.match(/\d/g) || []).length;
-      const normalizedLine = line.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-      const looksLikeAddress =
-        /^(?:cep|cnpj|cpf|ie|inscricao|telefone|tel|fone|endereco|tipo end|rua|avenida|av\.?|rodovia|estrada|travessa|alameda|praça|praca|quadra|lote)/i.test(line) ||
-        /(?:goiania|sao paulo|rio de janeiro|belo horizonte|brasilia)\s*[-/ ]\s*[a-z]{2}\s*$/i.test(normalizedLine) ||
-        /\d{5,}[- ]\d{3,}/.test(line) ||
-        digitCount >= 5;
+    const clientHeaderIdx = clientLines.findIndex(line =>
+      /raz[aã]o social/i.test(line) && /(?:nome de fantasia|cnpj\/?cpf)/i.test(line)
+    );
+    const clientValues = clientHeaderIdx !== -1
+      ? clientLines.slice(clientHeaderIdx + 1, clientHeaderIdx + 7)
+      : [];
+    const compactClientCnpj = cleanCnpj(data.client.cnpj);
+    const cnpjValueIdx = clientValues.findIndex(value => cleanCnpj(value).includes(compactClientCnpj));
 
-      return Boolean(line) &&
-        !looksLikeAddress &&
-        !/^[A-Z]{2}$/.test(line);
-    };
+    if (clientValues.length >= 4 && cnpjValueIdx >= 3) {
+      data.client.legalName = clientValues[1] || '';
+      data.client.tradeName = clientValues[2] || data.client.legalName;
+      data.client.ie = clientValues[cnpjValueIdx + 1] || '';
+      data.client.phone = clientValues[cnpjValueIdx + 2] || '';
+    } else {
+      const fieldValue = (label: RegExp): string => {
+        const labelIdx = clientLines.findIndex(line => label.test(line));
+        if (labelIdx === -1) return '';
+        const value = clientLines[labelIdx + 1] || '';
+        return value && !/^(?:c[oó]digo|raz[aã]o social|nome de fantasia|cnpj\/?cpf|ie|telefone)$/i.test(value)
+          ? value
+          : '';
+      };
 
-    const previousNames = lines.slice(Math.max(0, cnpjLineIdx - 3), cnpjLineIdx).filter(isClientName);
-    if (previousNames.length > 0) {
-      data.client.tradeName = previousNames[previousNames.length - 1];
-      data.client.legalName = previousNames.length > 1
-        ? previousNames[previousNames.length - 2]
-        : data.client.tradeName;
+      data.client.legalName = fieldValue(/^raz[aã]o social$/i);
+      data.client.tradeName = fieldValue(/^nome de fantasia$/i) || data.client.legalName;
     }
+
+    if (!data.client.tradeName && !data.client.legalName) {
+      const previousClientLines = clientLines
+        .slice(0, Math.max(0, clientLines.findIndex(line => cleanCnpj(line).includes(compactClientCnpj))))
+        .filter(line => line && !/^(?:cliente|código|razão social|nome de fantasia|cnpj\/?cpf|ie|telefone)$/i.test(line));
+      data.client.legalName = previousClientLines.at(-2) || '';
+      data.client.tradeName = previousClientLines.at(-1) || data.client.legalName;
+    }
+
+    data.client.tradeName = data.client.tradeName || data.client.legalName;
+    data.client.legalName = data.client.legalName || data.client.tradeName;
 
     const nextLine = lines[cnpjLineIdx + 1] || '';
     const phoneLine = lines[cnpjLineIdx + 2] || '';
@@ -545,6 +577,12 @@ export function extractOrderFromText(text: string): ParsedPDFOrder {
     if (/\(?\d{2}\)?\s*\d{4,5}[- ]?\d{4}/.test(phoneLine)) {
       data.client.phone = phoneLine;
     }
+  }
+
+  // Fallback somente quando o PDF não possui um bloco CLIENTE estruturado.
+  if (clientBlockStart === -1) {
+    const cnpjMatch = text.match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/) || text.match(/\b\d{14}\b/);
+    if (cnpjMatch) data.client.cnpj = cnpjMatch[0];
   }
 
   // Fallback para nomes de cliente por rótulos (comum no layout Medix)

@@ -100,14 +100,11 @@ function OrdersPage() {
   const [page, setPage] = useState(0);
   const pageSize = 10;
 
-  const currentMonthNum = new Date().getMonth() + 1;
-  const currentYearNum = new Date().getFullYear();
-
-  // Estados dos filtros - Padrão: Mês e Ano vigentes
+  // Estados dos filtros - Padrão: histórico completo
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [manufacturerFilter, setManufacturerFilter] = useState<string>('all');
-  const [monthFilter, setMonthFilter] = useState<string>(String(currentMonthNum));
-  const [yearFilter, setYearFilter] = useState<string>(String(currentYearNum));
+  const [monthFilter, setMonthFilter] = useState<string>('all');
+  const [yearFilter, setYearFilter] = useState<string>('all');
 
   const [orderToDelete, setOrderToDelete] = useState<{ id: string; order_number: string } | null>(null);
   const [isPdfModalOpen, setIsPdfModalOpen] = useState(false);
