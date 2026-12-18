@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as MinhaContaRouteImport } from './routes/minha-conta'
+import { Route as NotasFiscaisRouteImport } from './routes/notas-fiscais'
 import { Route as NotificacoesRouteImport } from './routes/notificacoes'
 import { Route as AuthResetPasswordRouteImport } from './routes/auth/reset-password'
 import { Route as CampoMapaRouteImport } from './routes/campo/mapa'
@@ -74,6 +75,11 @@ const DashboardRoute = DashboardRouteImport.update({
 const MinhaContaRoute = MinhaContaRouteImport.update({
   id: '/minha-conta',
   path: '/minha-conta',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NotasFiscaisRoute = NotasFiscaisRouteImport.update({
+  id: '/notas-fiscais',
+  path: '/notas-fiscais',
   getParentRoute: () => rootRouteImport,
 } as any)
 const NotificacoesRoute = NotificacoesRouteImport.update({
@@ -306,6 +312,7 @@ export interface FileRoutesByFullPath {
   '/auth': typeof AuthRouteWithChildren
   '/dashboard': typeof DashboardRoute
   '/minha-conta': typeof MinhaContaRoute
+  '/notas-fiscais': typeof NotasFiscaisRoute
   '/notificacoes': typeof NotificacoesRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/campo/mapa': typeof CampoMapaRoute
@@ -354,6 +361,7 @@ export interface FileRoutesByTo {
   '/auth': typeof AuthRouteWithChildren
   '/dashboard': typeof DashboardRoute
   '/minha-conta': typeof MinhaContaRoute
+  '/notas-fiscais': typeof NotasFiscaisRoute
   '/notificacoes': typeof NotificacoesRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/campo/mapa': typeof CampoMapaRoute
@@ -403,6 +411,7 @@ export interface FileRoutesById {
   '/auth': typeof AuthRouteWithChildren
   '/dashboard': typeof DashboardRoute
   '/minha-conta': typeof MinhaContaRoute
+  '/notas-fiscais': typeof NotasFiscaisRoute
   '/notificacoes': typeof NotificacoesRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/campo/mapa': typeof CampoMapaRoute
@@ -453,6 +462,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/dashboard'
     | '/minha-conta'
+    | '/notas-fiscais'
     | '/notificacoes'
     | '/auth/reset-password'
     | '/campo/mapa'
@@ -501,6 +511,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/dashboard'
     | '/minha-conta'
+    | '/notas-fiscais'
     | '/notificacoes'
     | '/auth/reset-password'
     | '/campo/mapa'
@@ -549,6 +560,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/dashboard'
     | '/minha-conta'
+    | '/notas-fiscais'
     | '/notificacoes'
     | '/auth/reset-password'
     | '/campo/mapa'
@@ -598,6 +610,7 @@ export interface RootRouteChildren {
   AuthRoute: typeof AuthRouteWithChildren
   DashboardRoute: typeof DashboardRoute
   MinhaContaRoute: typeof MinhaContaRoute
+  NotasFiscaisRoute: typeof NotasFiscaisRoute
   NotificacoesRoute: typeof NotificacoesRoute
   CampoMapaRoute: typeof CampoMapaRoute
   CampoRoteirizacaoRoute: typeof CampoRoteirizacaoRoute
@@ -668,6 +681,13 @@ declare module '@tanstack/react-router' {
       path: '/minha-conta'
       fullPath: '/minha-conta'
       preLoaderRoute: typeof MinhaContaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/notas-fiscais': {
+      id: '/notas-fiscais'
+      path: '/notas-fiscais'
+      fullPath: '/notas-fiscais'
+      preLoaderRoute: typeof NotasFiscaisRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/notificacoes': {
@@ -994,6 +1014,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthRoute: AuthRouteWithChildren,
   DashboardRoute: DashboardRoute,
   MinhaContaRoute: MinhaContaRoute,
+  NotasFiscaisRoute: NotasFiscaisRoute,
   NotificacoesRoute: NotificacoesRoute,
   CampoMapaRoute: CampoMapaRoute,
   CampoRoteirizacaoRoute: CampoRoteirizacaoRoute,

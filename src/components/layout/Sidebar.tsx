@@ -106,6 +106,7 @@ export function Sidebar({ className, onNavigate }: { className?: string; onNavig
           <SidebarItem icon={Briefcase} label="Oportunidades" href="/comercial/oportunidades" collapsed={collapsed} onClick={onNavigate} />
           <SidebarItem icon={BarChart3} label="Metas" href="/comercial/metas" collapsed={collapsed} onClick={onNavigate} />
           <SidebarItem icon={FileText} label="Comissões" href="/comercial/comissoes" collapsed={collapsed} onClick={onNavigate} />
+          <SidebarItem icon={UploadCloud} label="Notas Fiscais" href="/notas-fiscais" collapsed={collapsed} onClick={onNavigate} />
         </div>
 
         <div className="py-2">
